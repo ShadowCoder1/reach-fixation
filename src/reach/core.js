@@ -16,8 +16,9 @@
 // gaze point has rested on the mark through the hold, and that resting place
 // is the trial's own zero. From target onset to the end of the feedback the
 // trial is stopped and repeated later in the same cycle when
-//   - the gaze point (median of the last seven trusted points) is further from
-//     that zero than the window, and no blink follows within 120 ms, or
+//   - the gaze point (median of the last seven trusted points) has gone further
+//     from that zero towards the target than the window (fixRule 'any': in any
+//     direction), and no blink follows within 120 ms, or
 //   - no face has been seen for 0.6 s, or the eyes stay shut for 1.5 s.
 // Points during a blink and 150 ms either side are not trusted. The tracker
 // answers about a tenth of a second late, so a trial stays open to this rule
@@ -40,6 +41,7 @@ export const DEFAULTS = {
   holdMs: 500, feedbackMs: 50, tooSlowMs: 300, tooSlowShowMs: 1500, abortShowMs: 1500,
   noMoveMs: 5000, maxMoveMs: 4000, searchHintMs: 4000, lookHintMs: 1500, driftAfterMs: 6000,
   fixWindow: 0.5,        // fixation window, as a fraction of the target distance
+  fixRule: 'toward',     // 'toward': only a shift of the gaze point towards the target stops a trial; 'any': a shift in any direction
   enforce: true,         // false: fixation is measured and stored but never stops a trial
   medianN: 7, maxAgeMs: 350, minSamples: 3, confirmMs: 120, postMs: 150, closeMs: 650,
   blinkThreshold: 0.5, blinkPadMs: 150, lostMs: 600, closedMs: 1500, minHold: 4,
@@ -368,7 +370,7 @@ export class ReachCore {
     }
     tr.tTarget = at; tr.searchMs = at - tr.tStart;
     tr.base = resting ? { x: f.x, y: f.y, n: f.n, spread: f.spread } : null;
-    tr.off = { ...this.off }; tr.cand = null; tr.evalT = -Infinity; tr.maxDev = 0;
+    tr.off = { ...this.off }; tr.cand = null; tr.evalT = -Infinity; tr.maxDev = 0; tr.maxToward = 0;
     if (resting) {
       // The tracker's zero creeps as the head settles: follow it slowly, and ask for a fresh look when it has gone far.
       this.off.x += cfg.driftRate * (f.x - this.off.x); this.off.y += cfg.driftRate * (f.y - this.off.y);
@@ -387,7 +389,7 @@ export class ReachCore {
     if (tr.cand) {
       if (this.fix.newestT < tr.cand.t + cfg.confirmMs && at < tr.cand.at + cfg.confirmMs + 300) return;
       const m = this.fix.medianAt(tr.cand.t);
-      const dev = m ? Math.hypot(m.x - tr.base.x, m.y - tr.base.y) : 0;
+      const dev = m ? this._score(tr, m) : 0;
       if (m && dev > this.win) { tr.breakAt = Math.round(tr.cand.t - tr.tTarget); tr.breakPx = r1(dev); if (cfg.enforce) { this._abort('fix_away', at, tr); return; } tr.unwatched = true; tr.cand = null; return; }
       tr.cand = null;
     }
@@ -396,10 +398,23 @@ export class ReachCore {
       tr.evalT = b.t;
       const m = this.fix.medianAt(b.t);
       if (!m) continue;
-      const dev = Math.hypot(m.x - tr.base.x, m.y - tr.base.y);
-      if (dev > tr.maxDev) tr.maxDev = dev;
+      const far = Math.hypot(m.x - tr.base.x, m.y - tr.base.y);
+      if (far > tr.maxDev) tr.maxDev = far;
+      const dev = this._score(tr, m);
+      if (dev > tr.maxToward) tr.maxToward = dev;
       if (dev > this.win) { tr.cand = { t: b.t, at }; break; }
     }
+  }
+
+  // How far the gaze point has gone from where it rested: towards the target (the default), or in any direction.
+  // On the first real run the three trials stopped by mistake were jumps of 200 to 550 px of the tracker's
+  // point away from the target (one just after a blink, while the hand moved); what matters for the task is
+  // a look towards the target, which brings it into view.
+  _score(tr, m) {
+    const dx = m.x - tr.base.x; const dy = m.y - tr.base.y;
+    if (this.cfg.fixRule === 'any') return Math.hypot(dx, dy);
+    const a = tr.plan.target * Math.PI / 180;
+    return dx * Math.cos(a) - dy * Math.sin(a);
   }
 
   _lost(at) {
@@ -473,7 +488,7 @@ export class ReachCore {
       tooSlow: !!tr.tooSlow, durationMs: started ? Math.round(tr.tEnd - tr.tTarget) : null,
       fix: {
         windowPx: r1(this.win), base: tr.base ? { x: r1(tr.base.x), y: r1(tr.base.y), n: tr.base.n, spread: r1(tr.base.spread) } : null,
-        zero: tr.off ? { x: r1(tr.off.x), y: r1(tr.off.y) } : null, maxDevPx: tr.maxDev === undefined ? null : r1(tr.maxDev),
+        zero: tr.off ? { x: r1(tr.off.x), y: r1(tr.off.y) } : null, maxDevPx: tr.maxDev === undefined ? null : r1(tr.maxDev), maxTowardPx: tr.maxToward === undefined ? null : r1(tr.maxToward), rule: this.cfg.fixRule,
         breakAtMs: tr.breakAt ?? null, breakPx: tr.breakPx ?? null, points: inTrial.length, trusted: inTrial.filter((b) => b.ok).length,
       },
       // gaze: [ms from target onset, x, y (px from the middle, y down), trusted 1/0, eyelid closure 0 to 1]; hand: [ms, x, y]
@@ -532,7 +547,7 @@ export class ReachCore {
       notes: [
         'Angles in degrees, counter-clockwise from right (OnPoint). handRel is the hand angle minus the target angle where the hand crossed the target distance. clamp is the angle of the cursor path minus the target angle.',
         'outcome ok is a completed reach. fix_away, fix_lost, eyes_closed, no_move and no_reach stopped the trial, and it was given again later in the same cycle (attemptOfTrial counts).',
-        'fix.base is where the gaze point rested during the hold (px from the middle of the screen, x right, y down). The trial was stopped when the median of the last gaze points (config.medianN of them) moved further than fix.windowPx from it, up to config.postMs after the reach.',
+        'fix.base is where the gaze point rested during the hold (px from the middle of the screen, x right, y down). The trial was stopped when the median of the last gaze points (config.medianN of them) moved further than fix.windowPx from it towards the target (config.fixRule toward; any: in any direction), up to config.postMs after the reach. maxDevPx is the largest distance in any direction, maxTowardPx the largest towards the target.',
         'gaze rows: ms from target onset, x, y in px from the middle of the screen, trusted (0 during blinks and when no face was found), eyelid closure. hand rows: ms from target onset, x, y in px from the middle.',
       ],
       seed: this.seed, config: { ...cfg, colors }, geometry: this.g, clampSign: this.cfg.clampSign,
@@ -544,12 +559,12 @@ export class ReachCore {
 // One row per attempt, with OnPoint's column names beside the fixation columns.
 export function toCsv(data, meta = {}) {
   const cols = ['id', 'trialNum', 'attempt', 'block', 'cycle', 'target_angle', 'trial_type', 'rotation', 'hand_fb_angle', 'hand_angle_rel', 'cursor_angle', 'rt', 'mt', 'search_time', 'reach_feedback', 'outcome', 'attempt_of_trial',
-    'fix_window_px', 'fix_base_x', 'fix_base_y', 'fix_max_dev_px', 'fix_break_ms', 'gaze_points', 'gaze_trusted'];
+    'fix_window_px', 'fix_base_x', 'fix_base_y', 'fix_max_dev_px', 'fix_max_toward_px', 'fix_break_ms', 'gaze_points', 'gaze_trusted'];
   const rows = [cols.join(',')];
   for (const t of data.trials) {
     const type = t.feedback === 'veridical' ? 'online_fb' : t.feedback === 'clamp' ? 'clamped_fb' : 'no_fb';
     const v = [meta.id ?? '', t.index + 1, t.attempt, t.blockName, t.cycle + 1, t.target, type, t.clamp, t.handAngle, t.handRel, t.cursorAngle, t.rt, t.mt, t.searchMs, t.outcome === 'ok' ? (t.tooSlow ? 'too_slow' : 'good_reach') : '', t.outcome, t.attemptOfTrial,
-      t.fix.windowPx, t.fix.base ? t.fix.base.x : '', t.fix.base ? t.fix.base.y : '', t.fix.maxDevPx, t.fix.breakAtMs, t.fix.points, t.fix.trusted];
+      t.fix.windowPx, t.fix.base ? t.fix.base.x : '', t.fix.base ? t.fix.base.y : '', t.fix.maxDevPx, t.fix.maxTowardPx, t.fix.breakAtMs, t.fix.points, t.fix.trusted];
     rows.push(v.map((x) => (x === null || x === undefined ? '' : String(x))).join(','));
   }
   return rows.join('\n') + '\n';

@@ -64,6 +64,7 @@ function reachConfig() {
   const fw = Number(q0.get('window'));
   if (fw >= 0.2 && fw <= 1) c.fixWindow = fw;
   if (q0.get('nofix')) c.enforce = false;
+  if (q0.get('fixrule') === 'any') c.fixRule = 'any';
   return c;
 }
 if (TASK === 'reach') {
