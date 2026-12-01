@@ -1,0 +1,24 @@
+{
+  "name": "live-calibrate-reach-v1",
+  "version": 1,
+  "notes": [
+    "Calibration for the reaching task with enforced fixation (reach.html): thirteen dots on a black screen, no text screen, no held-out block, about 21 s of targets.",
+    "Black, because the task that follows is on a black screen: the light the screen throws on the face is then the same while calibrating and while tracking.",
+    "Positions: the nine of calibrate-saccade-v1 (corners, edge middles, centre) and four more where the task's diagonal targets are (a quarter of the screen height from the centre on a 16:10 screen), because the task only asks whether the eyes are at the centre or out at the target distance.",
+    "Per dot: 0.1 s move, 0.7 s settle (not used), 0.8 s hold (the frames the fit uses). Order: once round the edge, the four inner dots, the centre last."
+  ],
+  "background": "#000000",
+  "target": { "outerPx": 30, "innerPx": 9, "pulseMs": 450 },
+  "targetSets": {
+    "cal13": [
+      [0.06, 0.08], [0.5, 0.08], [0.94, 0.08],
+      [0.94, 0.5], [0.94, 0.92], [0.5, 0.92],
+      [0.06, 0.92], [0.06, 0.5],
+      [0.385, 0.323], [0.615, 0.323], [0.615, 0.677], [0.385, 0.677],
+      [0.5, 0.5]
+    ]
+  },
+  "blocks": [
+    { "id": "cal-grid", "kind": "fixation", "role": "calibration", "targets": "cal13", "shuffle": false, "moveMs": 100, "settleMs": 700, "holdMs": 800 }
+  ]
+}

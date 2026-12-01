@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fovea</title>
+<style>
+  html, body { margin: 0; background: #fff; color: #111; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 18px 20px 60px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 22px 0 6px; }
+  h3 { font-size: 14px; margin: 16px 0 4px; }
+  p { margin: 6px 0; }
+  .muted { color: #555; }
+  .warn { color: #a40000; font-weight: 600; }
+  button { font: inherit; padding: 6px 14px; border: 1px solid #333; border-radius: 0; background: #f2f2f2; color: #111; cursor: pointer; }
+  button:disabled { color: #999; border-color: #bbb; cursor: default; }
+  button.primary { background: #111; color: #fff; }
+  button.primary:disabled { background: #999; border-color: #999; color: #fff; }
+  select, input[type=number] { font: inherit; padding: 4px 6px; border: 1px solid #666; border-radius: 0; background: #fff; }
+  input[type=number] { width: 80px; }
+  label { margin-right: 14px; }
+  .row { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
+  #previewBox { position: relative; width: 480px; min-height: 120px; background: #ddd; line-height: 0; }
+  #cam { width: 480px; height: auto; transform: scaleX(-1); }
+  #overlay { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform: scaleX(-1); }
+  #tier { margin: 0 0 6px; }
+  #tier b { font-weight: 600; }
+  ul.lines { margin: 0 0 8px; padding-left: 18px; }
+  ul.lines li.warn { color: #a40000; font-weight: 600; }
+  #status { margin: 10px 0; padding: 8px 10px; border: 1px solid #999; background: #f7f7f7; white-space: pre-wrap; }
+  #status.err { border-color: #a40000; color: #a40000; }
+  table { border-collapse: collapse; margin: 6px 0; }
+  td, th { border: 1px solid #bbb; padding: 3px 8px; text-align: left; font-size: 14px; vertical-align: top; }
+  details { margin: 14px 0 0; }
+  summary { cursor: pointer; }
+  code { font: 13px ui-monospace, Menlo, Consolas, monospace; background: #f2f2f2; padding: 1px 4px; }
+  /* Two full-window canvases: the stimulus engine draws targets on one, the
+     live view draws the gaze point on the other. Only one shows at a time. */
+  #stage, #view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: none; cursor: none; background: #808080; z-index: 10; }
+  body.running.stim #stage { display: block; }
+  body.running.live #view { display: block; }
+  #speak { position: fixed; inset: 0; z-index: 20; }
+  #speak[hidden] { display: none; }
+  #reach { position: fixed; inset: 0; z-index: 30; }
+  #reach[hidden] { display: none; }
+  #reachOut { display: none; margin: 14px 0; padding: 4px 12px 10px; border: 1px solid #999; }
+  /* While running, the video stays in the page (a hidden video element
+     delivers no frame callbacks) but sits under the canvas. */
+  body.running #cam { position: fixed; left: 0; top: 0; width: 64px; z-index: 1; }
+  body.running main { visibility: hidden; }
+  body.running #cam { visibility: visible; }
+  body.running { background: #808080; }
+  /* The page as people meet it: camera, Start, nothing else. live.html?details=1 shows everything. */
+  #simpleIntro { display: none; }
+  body.simple #simpleIntro { display: block; font-size: 17px; }
+  body.simple #intro, body.simple #method, body.simple #methodChoice, body.simple #setup h2, body.simple #setup p.muted:not(#startNote),
+  body.simple #tier, body.simple #quality, body.simple #hints, body.simple #selCam, body.simple #camNote, body.simple #optional,
+  body.simple #results, body.simple #profPick, body.simple #setup > p:not(:has(button)):not(#startNote) { display: none !important; }
+  body.simple #status:not(.err) { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Fovea</h1>
+  <p id="simpleIntro">Type and speak with your eyes. Turn the camera on, press Start, and look at each dot until it moves. Nothing is recorded.</p>
+  <p class="muted" id="intro">Shows where the tracker thinks you are looking, from this computer's camera. Nothing is recorded: no video and no picture of your eyes is stored. The results of accuracy checks and touch-ups are saved as numbers only (the folder data/live), and the server answers this computer only.</p>
+  <div id="status">Loading.</div>
+  <div id="reachOut"></div>
+  <p id="method"></p>
+  <div id="methodChoice">
+    <p><b>Method</b> (choosing another one opens this page again; the camera has to be turned on again)</p>
+    <p><label><input type="radio" name="method" value="saccade"> Eye model (saccade.js; about 15 seconds of calibration)</label></p>
+    <p><label><input type="radio" name="method" value="landmark2"> Landmarks (fast)</label></p>
+    <p><label><input type="radio" name="method" value="unigaze"> Gaze network (slower, more accurate on the recorded session; research-licence model)</label></p>
+  </div>
+
+  <div id="setup">
+    <h2>1. Camera</h2>
+    <p>Turn the camera on and check the picture.</p>
+    <p>
+      <button id="btnCam">Turn camera on</button>
+      <select id="selCam" disabled><option>no camera yet</option></select>
+      <span id="camNote" class="muted"></span>
+    </p>
+    <div class="row">
+      <div id="previewBox"><video id="cam" playsinline muted></video><canvas id="overlay"></canvas></div>
+      <div style="flex: 1; min-width: 300px">
+        <p id="tier"></p>
+        <ul id="quality" class="lines"><li class="note">The camera is off.</li></ul>
+        <ul id="hints" class="lines"></ul>
+      </div>
+    </div>
+    <p class="muted">Light: it should come from in front of you. A window or a lamp behind you makes the face dark. Position: sit as you normally work, 50 to 60 cm from the screen, with your whole face in the picture. If macOS video effects (Portrait, Studio Light) are on for Chrome, switch them off in the camera menu of the menu bar: they change the picture. Close other tabs and windows that use the camera.</p>
+
+    <h2>2. Calibration</h2>
+    <p id="calHelp" class="muted"></p>
+    <p id="profNote" class="muted">Looking for saved calibrations.</p>
+    <p id="profPick" style="display:none">Saved calibration to use: <select id="selProf"></select></p>
+    <p>
+      <button id="btnUse" class="primary" style="display:none" disabled>Use my saved calibration and do a 15 second touch-up</button>
+      <button id="btnCal" disabled>Calibrate from scratch (about 70 seconds)</button>
+      <button id="btnResume" style="display:none" disabled>Back to the live view</button>
+    </p>
+    <p id="startNote" class="muted"></p>
+    <p class="muted">The page goes full screen. First come the targets: look at the centre of each one. Then the live view shows a ring where the tracker thinks you are looking, on a grid of numbered marks. Keys in the live view: V runs an accuracy check on nine targets (20 seconds) and prints the error, C repeats the touch-up, R shows or hides the unfiltered point, Escape leaves. Keep the screen brightness as it was when you calibrated, and keep your hands off the trackpad. Keep your face at rest: on the first recorded session the answer at the middle target was 1 cm off with a neutral face, 5 cm off with a smile and 9 cm off with raised eyebrows. A landmark method reads the eyelids and the eye corners, and they move with the face.</p>
+
+    <details id="optional">
+      <summary>Optional: screen size and distance</summary>
+      <p>Errors are always given in pixels and as a percentage of the screen width. Centimetres on the screen need the screen diagonal. Degrees need the distance as well: without it the page says what the error would be at 50, 60 and 70 cm. Nothing is needed to calibrate.</p>
+      <p>
+        <label>How far are your eyes from the screen? <input type="number" id="inDist" min="20" max="200" step="0.5"> cm (measure with a ruler or tape)</label>
+      </p>
+      <p>
+        <label>What is the screen diagonal? <input type="number" id="inDiag" min="5" max="100" step="0.1"> inches (14.2 on a 14 inch MacBook Pro, 16.2 on a 16 inch)</label>
+      </p>
+    </details>
+    <p class="muted"><a href="record.html">Record a session instead</a> (the recording page, about 6 minutes).</p>
+  </div>
+
+  <div id="results" style="display:none">
+    <h2>Results of this visit</h2>
+    <p class="muted">Newest first. Accuracy is the distance from the mean answer to the target, per target, on settled samples only. Every result is also saved as numbers in data/live.</p>
+    <div id="resultList"></div>
+  </div>
+</main>
+<canvas id="stage"></canvas>
+<canvas id="view"></canvas>
+<div id="speak" hidden></div>
+<div id="reach" hidden></div>
+<script>window.FOVEA_STATIC = true;</script>
+<script type="module" src="./src/live/page.js"></script>
+</body>
+</html>
