@@ -25,8 +25,9 @@
 // until every picture taken during it, and for 150 ms after it, has been answered.
 // Window and median were set on the two recorded sessions (lab/experiments/
 // reach_fixation_check.py): with half the target distance and seven points,
-// 1 of 66 steady fixations was stopped by mistake and 49 of 50 looks as far as
-// the target distance were caught.
+// 55 of 55 looks as far as the target distance were caught (median 0.43 s
+// after the look) under either rule; steady fixations stopped by mistake were
+// 1 of 66 with any direction and about 0.2% with the toward-the-target rule.
 // Times are milliseconds on the page clock (performance.now()).
 
 export const DEFAULTS = {
@@ -294,6 +295,7 @@ export class ReachCore {
     const f = this.fix.over(at, cfg.driftMeasureMs - 100);
     const ok = f.n >= cfg.minHold && f.spread <= cfg.driftMaxSpread * g.dist && Math.hypot(f.x, f.y) <= cfg.driftMaxOffset * g.dist;
     this.events.push({ t: Math.round(at - this.t0), type: 'drift_check', ok, n: f.n, x: f.x === null ? null : r1(f.x), y: f.y === null ? null : r1(f.y), spread: f.spread === null ? null : r1(f.spread) });
+    this.lastCheck = { ok, n: f.n, x: f.x, y: f.y, spread: f.spread };
     if (!ok) {
       this.driftFails++;
       if (this.driftFails >= 2 && this.recals < cfg.maxRecalibrations) { this.driftFails = 0; this._screen('recal', at); return; }
@@ -452,6 +454,7 @@ export class ReachCore {
     else if (this.tr) this._drop('superseded', at); // the next trial had begun its search: it goes back to the front
     if (this.closing && this.closing.tr === tr) this.closing = null;
     this._store(tr, reason);
+    this.lastStop = { reason, px: tr.breakPx ?? null, target: tr.plan.target };
     this._requeue(tr.plan, at);
     this.consecAborts++;
     if (this.consecAborts >= this.cfg.abortsBeforeReminder) this.wantDrift = true;
@@ -519,6 +522,27 @@ export class ReachCore {
       if (tr.cursorAngle !== null) v.cursor = at2(tr.cursorAngle, g.dist);
     } else if (this.phase === 'slow' || this.phase === 'abort') v.message = this.message;
     return v;
+  }
+
+  // For the gaze overlay (showgaze=1): where the tracker puts the eyes and what the rules compare that with.
+  // Positions in px from the middle of the screen, x right, y down, as the tracker gave them.
+  debug(at) {
+    const cfg = this.cfg; const fx = this.fix; const buf = fx.buf;
+    const trail = []; let n = 0; let ok = 0;
+    for (let i = buf.length - 1; i >= 0 && at - buf[i].at <= 1000; i--) {
+      n++; if (buf[i].ok) ok++;
+      if (buf[i].x !== null && buf[i].y !== null) trail.push({ x: buf[i].x, y: buf[i].y, ok: buf[i].ok });
+    }
+    const last = buf.length ? buf[buf.length - 1] : null;
+    const median = fx.medianAt();
+    const tr = this.tr && this.tr.base && this.tr.tTarget !== undefined && !this.tr.outcome ? this.tr : null;
+    return {
+      median, trail, rate: n, trusted: n ? ok / n : null, blink: last ? last.blink : null, rule: cfg.fixRule,
+      face: fx.lastSeenAt !== null && at - fx.lastSeenAt <= cfg.lostMs,
+      zero: { ...this.off }, win: this.win, checkMax: cfg.driftMaxOffset * this.g.dist, spreadMax: cfg.driftMaxSpread * this.g.dist,
+      trial: tr ? { base: { x: tr.base.x, y: tr.base.y }, target: tr.plan.target, rule: cfg.fixRule, score: median ? this._score(tr, median) : null } : null,
+      lastCheck: this.lastCheck || null, lastStop: this.lastStop || null,
+    };
   }
 
   // ---- the data

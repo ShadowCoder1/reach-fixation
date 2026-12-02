@@ -867,7 +867,7 @@ async function openReach() {
     if (!S.reach) {
       S.reach = createReach({
         root: $('reach'), config: reachConfig(), seed: q0.has('seed') ? Number(q0.get('seed')) : null, id: q0.get('id') || q0.get('PROLIFIC_PID') || null,
-        lock: !q0.get('nolock'), mute: !!q0.get('mute'), showGaze: !!q0.get('showgaze'),
+        lock: !q0.get('nolock'), mute: !!q0.get('mute'), showGaze: !!(q0.get('showgaze') || q0.get('gaze')),
         onRecalibrate: () => { S.reachOn = false; S.reach.close(false); S.reachRecal = true; fromLive(runCalibration); },
         onEnd: () => { leave('reach_done'); },
       });
