@@ -3,7 +3,7 @@
 // text), the mouse through pointer lock as in OnPoint, two tones, and the data
 // at the end. All rules live in core.js; this file only connects it to the
 // browser. The live page gives it the tracker's gaze points through sample().
-import { ReachCore, toCsv } from './core.js?v=350d3df4d4';
+import { ReachCore, toCsv } from './core.js?v=3558422ec2';
 // The site build loads every script as name.js?v=<stamp> (tools/build-reach-site.sh): that stamp names the version.
 const BUILD = new URL(import.meta.url).searchParams.get('v') || 'dev';
 
@@ -63,11 +63,11 @@ export function createReach({ root, config = {}, seed = null, id = null, lock = 
       }
     }
     if (v.ring) {
-      ctx.beginPath(); ctx.arc(g.cx, g.cy, g.startR, 0, 2 * Math.PI); ctx.lineWidth = 2; ctx.strokeStyle = c.start; ctx.stroke();
+      ctx.beginPath(); ctx.arc(g.cx, g.cy, g.startR, 0, 2 * Math.PI); ctx.lineWidth = 4; ctx.strokeStyle = c.start; ctx.stroke();
       if (v.filled) { ctx.fillStyle = c.start; ctx.fill(); }
     }
-    if (v.target) disc(v.target, g.targetR, c.target);
-    if (v.dot) disc(v.dot, g.targetR, c.start);
+    if (v.target) disc(v.target, g.targetR, v.found ? c.found : c.target);
+    if (v.gaze) { ctx.beginPath(); ctx.arc(v.gaze.x, v.gaze.y, g.startR * 0.75, 0, 2 * Math.PI); ctx.lineWidth = 6; ctx.strokeStyle = c.gaze; ctx.stroke(); }
     if (v.cursor) disc(v.cursor, g.cursorR, c.cursor);
     ctx.font = `${Math.round(g.font * 0.82)}px sans-serif`;
     if (v.prompt) { ctx.fillStyle = c.text; ctx.fillText(v.prompt, g.cx, v.ring ? g.cy + 3.4 * g.font : g.cy + 2.5 * g.font); }
@@ -147,7 +147,7 @@ export function createReach({ root, config = {}, seed = null, id = null, lock = 
     result,
     hasData: () => !!core && core.trials.length > 0,
     ended: () => ended,
-    state: () => (core ? { on, phase: core.phase, screen: core.phase === 'screen' ? core.screen.kind : null, view: core.view(now()), summary: core.summary(), geometry: core.g, hand: { ...core.hand }, lookCheck: core.check, gazeN } : null),
+    state: () => (core ? { on, phase: core.phase, screen: core.phase === 'screen' ? core.screen.kind : null, view: core.view(now()), summary: core.summary(), geometry: core.g, hand: { ...core.hand }, practice: { look: core.check, stay: core.stayRun }, gazeN } : null),
     core: () => core,
   };
 }

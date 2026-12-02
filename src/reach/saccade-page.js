@@ -5,8 +5,8 @@
 // the browser allows it (saccade-tracker.js). Nothing of Fovea's own tracker runs on this page. Every camera
 // frame's gaze point, the model's weight for it (low during a blink) and whether a face was found go to the task.
 // The participant's data leaves the computer only as the two downloads at the end.
-import { createReach } from './task.js?v=350d3df4d4';
-import { openTracker } from './saccade-tracker.js?v=350d3df4d4';
+import { createReach } from './task.js?v=3558422ec2';
+import { openTracker } from './saccade-tracker.js?v=3558422ec2';
 
 const SAC = window.Saccade;
 const VERSION = '1.0.0';
@@ -87,7 +87,7 @@ function fail(text) { page(el('h1', 'Something went wrong'), el('p', text), el('
 
 function intro() {
   if (!SAC || !SAC.SaccadeTracker) { fail('The eye tracker (saccade.js) could not be loaded. Check the internet connection.'); return; }
-  const minutes = Math.max(2, Math.round(nReaches * 3.3 / 60 + 2));
+  const minutes = Math.max(2, Math.round(nReaches * 4.4 / 60 + 3));
   page(el('h1', 'Reaching task'),
     el('p', `A reaching task with eye tracking, about ${minutes} minutes. Use a mouse or a trackpad.`),
     el('p', 'Sit as you normally do, with your whole face in view of the camera and light on your face, and keep your head still. The camera picture stays on this computer: only numbers are kept (where the eyes and the hand were).'),
@@ -270,7 +270,7 @@ function finish() {
   // The last frame is still in the eye model: it is let finish before the model is released.
   try { tracker.stop(); } catch { /* already stopped */ }
   setTimeout(() => { try { tracker.dispose(); } catch { /* already stopped */ } }, 1500);
-  const s = res.json.summary; const stopped = s.attempts - s.completed;
+  const s = res.json.summary; const pr = res.json.practice; const stopped = s.attempts - s.completed;
   const name = `reach-${res.json.id ? `${String(res.json.id).replace(/[^A-Za-z0-9_-]/g, '')}-` : ''}${new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')}`;
   const links = el('p');
   for (const [label, text, type, ext] of [['Download everything (JSON)', JSON.stringify(res.json), 'application/json', 'json'], ['Download the trial table (CSV)', res.csv, 'text/csv', 'csv']]) {
@@ -279,7 +279,8 @@ function finish() {
   page(el('h1', s.ended === 'finished' ? 'Finished. Thank you.' : s.ended === 'tracking_failed' ? 'The task ended early' : 'The task was ended early'),
     el('p', `${s.completed} of ${s.planned} reaches made. ${stopped} ${stopped === 1 ? 'trial was' : 'trials were'} stopped and given again (${s.stopped.eyesMoved} because the eyes left the middle, ${s.stopped.eyesNotSeen + s.stopped.eyesClosed} because the eyes were shut or not seen, ${s.stopped.noMovement + s.stopped.noReach} because the hand did not move).`),
     s.ended === 'tracking_failed' ? el('p', 'The eye tracking did not work well enough on this computer.') : null,
-    s.lookCheckPassed === false ? el('p', 'The check at the start (looking at four dots) was not passed: on this computer a look at the target may go unnoticed.', 'muted') : null,
+    pr.look && pr.stay ? el('p', `Eye check at the start: the eyes were found on ${pr.look.seen} of ${pr.look.rows.length} targets, and stayed on the middle for ${pr.stay.held} of ${pr.stay.targets}.`) : null,
+    s.lookCheckPassed === false ? el('p', 'The check was not passed: on this computer a look at the target may go unnoticed.', 'muted') : null,
     links);
 }
 

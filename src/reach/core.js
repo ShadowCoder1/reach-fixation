@@ -6,9 +6,11 @@
 //
 // The trial follows OnPoint (Tsay, Lee, Ivry and Avraham 2021): the cursor is
 // brought into a start ring in the middle, held there for 500 ms, a target
-// appears on a ring at a quarter of the screen height, the hand moves through
-// it, the cursor freezes at the target distance for 50 ms, and the cursor then
-// reappears near the middle. Angles are in degrees, counter-clockwise from
+// appears on a ring around it, the hand moves through it, the cursor freezes at
+// the target distance for 100 ms, and after another second it reappears near the
+// middle. Everything is drawn about twice OnPoint's size: the circles and the cursor
+// twice, the target distance 1.8 times (twice would be off the screen); the mouse
+// moves the cursor 1.8 times as far, so the reach of the hand stays OnPoint's. Angles are in degrees, counter-clockwise from
 // "right", as in OnPoint. Feedback is the hand ("veridical"), a fixed path
 // next to the target whatever the hand does ("clamp"), or nothing ("none").
 //
@@ -30,10 +32,14 @@
 // Set on three recordings of one person (lab/experiments/reach_fixation_rules.py):
 // with a window of 0.6 of the target distance none of 105 steady fixations was
 // stopped, and all 55 looks as far as the target were caught, as were glances of
-// 200 ms. The 'toward' rule saw only 4 in 10 looks when the target could be in any
+// 200 ms (OnPoint's target distance, a quarter of the screen height: the limits
+// below are fractions of it, and were not enlarged with the game). The 'toward' rule saw only 4 in 10 looks when the target could be in any
 // of the eight directions. The space bar check lets the gaze point be a little off the
-// middle (0.6 of the target distance), as a webcam tracker is; from then on the
+// middle (0.6 of that distance), as a webcam tracker is; from then on the
 // task measures from where the gaze point landed, not from the middle itself.
+// Before the reaches there are two practice parts, with the gaze point shown: the
+// participant looks at each of the eight targets (a check that the tracker sees it),
+// and then keeps the eyes on the middle while they appear.
 // Times are milliseconds on the page clock (performance.now()).
 
 export const DEFAULTS = {
@@ -45,23 +51,27 @@ export const DEFAULTS = {
   ],
   clampDeg: 15,          // size of the clamp
   clampSign: 0,          // 1 counter-clockwise, -1 clockwise, 0 drawn at random
-  holdMs: 500, feedbackMs: 50, tooSlowMs: 300, tooSlowShowMs: 1500, abortShowMs: 1500,
+  holdMs: 500, feedbackMs: 100, itiMs: 1000, tooSlowMs: 300, tooSlowShowMs: 1500, abortShowMs: 1500,
   noMoveMs: 5000, maxMoveMs: 4000, searchHintMs: 4000, lookHintMs: 1500, driftAfterMs: 6000,
-  fixWindow: 0.6,        // fixation window during a trial, as a fraction of the target distance
+  fixWindow: 0.6,        // fixation window during a trial, as a fraction of a quarter of the screen height (OnPoint's target distance), like the other gaze limits
   fixRule: 'any',        // 'any': a shift of the gaze point in any direction stops a trial; 'toward': only a shift towards the target
   sustainMs: 100,        // how long the gaze point has to stay out of the window
   enforce: true,         // false: fixation is measured and stored but never stops a trial
   medianN: 7, maxAgeMs: 350, minSamples: 3, confirmMs: 120, postMs: 150, closeMs: 750,
   blinkThreshold: 0.5, minWeight: 0.2, blinkPadMs: 150, lostMs: 600, closedMs: 1500, minHold: 4,
-  holdWindow: 0.5, holdMaxSpread: 0.25, // the hold: the gaze point rests this close to the zero, and scatters this little (fractions of the target distance)
+  holdWindow: 0.5, holdMaxSpread: 0.25, // the hold: the gaze point rests this close to the zero, and scatters this little
   // the space bar check: the gaze point of the last second is this close to the middle and scatters this little; failsBeforeRecal failures in a row ask for the dots again
   driftRate: 0.15, driftCap: 0.5, driftMeasureMs: 1000, driftMaxOffset: 0.6, driftMaxSpread: 0.3, failsBeforeRecal: 3,
-  probes: [45, 135, 225, 315], probeMs: 1300, probeGapMs: 800, probeUseMs: 600, probeNeed: 3,
+  // practice: a target counts as looked at once the gaze point is nearest to it of the eight and over half way out for
+  // lookDwellMs (given up after lookMaxMs); then it stays green for foundMs. lookNeed: how many of the eight pass the check.
+  lookDwellMs: 300, lookMaxMs: 4000, foundMs: 500, lookNeed: 6,
+  // then each target is shown for stayMs with the eyes to stay on the middle, stayTries times at most, stayGapMs after it
+  stayMs: 1500, stayGapMs: 800, stayTries: 3,
   // maxRecalibrations: how often the task may ask for the dots again (0: never; the zero is then taken from the
   // space bar check after failsBeforeRecal tries). giveUp: with no dots left, eyes not seen at the space bar check
   // end the task (true) or the participant is asked again (false).
   abortsBeforeReminder: 4, maxAttempts: 8, maxRecalibrations: 4, giveUp: true,
-  colors: { background: '#000000', start: '#ffffff', target: '#0000ff', cursor: '#ffffff', text: '#ffffff', warn: '#ff0000' },
+  colors: { background: '#000000', start: '#ffffff', target: '#0000ff', cursor: '#ffffff', text: '#ffffff', warn: '#ff0000', gaze: '#ffcc00', found: '#00c000' },
 };
 
 export function mulberry32(seed) {
@@ -69,11 +79,13 @@ export function mulberry32(seed) {
   return () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
-// OnPoint's sizes: everything hangs on the target distance.
+// unit is OnPoint's target distance, a quarter of the screen height: the gaze limits are fractions of it. The game
+// is drawn larger: circles and cursor twice, the target distance as far as fits (1.8 times), and the cursor moves
+// gain times as far as the mouse, so the hand's own reach keeps its size and its time.
 export function geometry(W, H) {
-  const dist = Math.min(W, H) / 4;
-  const r = Math.round(dist * 4.5 / 80);
-  return { W, H, cx: W / 2, cy: H / 2, dist, startR: r, targetR: r, cursorR: Math.round(dist * 1.75 * 1.5 / 80), font: Math.round(H / 30) };
+  const unit = Math.min(W, H) / 4; const dist = 1.8 * unit;
+  const r = Math.round(unit * 9 / 80);
+  return { W, H, cx: W / 2, cy: H / 2, unit, dist, gain: dist / unit, startR: r, targetR: r, cursorR: Math.round(unit * 5.25 / 80), font: Math.round(H / 25) };
 }
 
 export function buildTrials(cfg, rnd) {
@@ -173,7 +185,7 @@ export class ReachCore {
     this.rnd = mulberry32(this.seed);
     if (this.cfg.clampSign !== 1 && this.cfg.clampSign !== -1) this.cfg.clampSign = this.rnd() < 0.5 ? 1 : -1;
     this.g = geometry(width, height);
-    this.win = this.cfg.fixWindow * this.g.dist;
+    this.win = this.cfg.fixWindow * this.g.unit;
     this.fix = new Fixation(this.cfg);
     this.queue = buildTrials(this.cfg, this.rnd).map((t, i) => ({ ...t, index: i, attempts: 0 }));
     this.planned = this.queue.length;
@@ -183,7 +195,7 @@ export class ReachCore {
     this.off = { x: 0, y: 0 }; this.offRef = { x: 0, y: 0 };
     this.t0 = now; this.done = 0; this.attempt = 0;
     this.consecAborts = 0; this.driftFails = 0; this.recals = 0; this.wantDrift = false; this.forcedZero = null;
-    this.check = null; this.probeRuns = [];
+    this.check = null; this.lookRuns = []; this.stayRun = null; this.prac = null;
     this._screen('welcome', now);
   }
 
@@ -191,7 +203,7 @@ export class ReachCore {
   resize(width, height, at = 0) {
     if (this.g && this.g.W === width && this.g.H === height) return;
     const old = this.g;
-    this.g = geometry(width, height); this.win = this.cfg.fixWindow * this.g.dist;
+    this.g = geometry(width, height); this.win = this.cfg.fixWindow * this.g.unit;
     if (old) {
       this.hand.x += this.g.cx - old.cx; this.hand.y += this.g.cy - old.cy;
       this.events.push({ t: Math.round(at - this.t0), type: 'resize', width, height });
@@ -214,7 +226,7 @@ export class ReachCore {
   move(dx, dy, at) {
     const g = this.g; const h = this.hand;
     const px = h.x; const py = h.y; const pt = this.handAt;
-    h.x = clamp(h.x + dx, g.cursorR, g.W - g.cursorR); h.y = clamp(h.y + dy, g.cursorR, g.H - g.cursorR);
+    h.x = clamp(h.x + g.gain * dx, g.cursorR, g.W - g.cursorR); h.y = clamp(h.y + g.gain * dy, g.cursorR, g.H - g.cursorR);
     this.handAt = at;
     const r = Math.hypot(h.x - g.cx, h.y - g.cy);
     const tr = this.tr;
@@ -252,11 +264,13 @@ export class ReachCore {
   tick(at) {
     const cfg = this.cfg; const tr = this.tr;
     if (this.phase === 'measure') { if (at - this.measureAt >= cfg.driftMeasureMs) this._measured(at); }
-    else if (this.phase === 'probe') this._probe(at);
+    else if (this.phase === 'look') this._look(at);
+    else if (this.phase === 'stay') this._stay(at);
     else if (this.phase === 'hold') this._hold(at);
     else if (this.phase === 'target') { if (at - tr.tTarget > cfg.noMoveMs) this._abort('no_move', at, tr); else this._lost(at); }
     else if (this.phase === 'moving') { if (at - tr.moveAt > cfg.maxMoveMs) this._abort('no_reach', at, tr); else this._lost(at); }
     else if (this.phase === 'feedback') { this._lost(at); if (this.phase === 'feedback' && at - this.fbAt >= cfg.feedbackMs) this._endReach(at); }
+    else if (this.phase === 'iti') { if (at - this.itiAt >= cfg.itiMs) this._next(at); }
     else if (this.phase === 'slow') { if (at - this.msgAt >= cfg.tooSlowShowMs) this._next(at); }
     else if (this.phase === 'abort') { if (at - this.msgAt >= cfg.abortShowMs) this._next(at); }
     if (this.tr && this.tr.tTarget !== undefined) this._watch(this.tr, at);
@@ -267,7 +281,7 @@ export class ReachCore {
   pause(at) {
     if (this.phase === 'screen' && (this.screen.kind === 'paused' || this.screen.kind === 'done' || this.screen.kind === 'failed')) return;
     if (this.tr) this._drop('paused', at);
-    this.pausedFrom = this.phase === 'screen' || this.phase === 'measure' || this.phase === 'probe' ? this.screen : null;
+    this.pausedFrom = this.phase === 'screen' || this.phase === 'measure' || this.phase === 'look' || this.phase === 'stay' ? this.screen : null;
     this.events.push({ t: Math.round(at - this.t0), type: 'pause' });
     this.phase = 'screen'; this.screen = { kind: 'paused', lines: ['Paused.'], prompt: 'Click to continue.' };
   }
@@ -281,7 +295,7 @@ export class ReachCore {
     this.fix.reset(); this.off = { x: 0, y: 0 }; this.offRef = { x: 0, y: 0 }; this.forcedZero = null; this.driftFails = 0; this.recals++;
     this.events.push({ t: Math.round(at - this.t0), type: 'recalibrated' });
     this.request = null;
-    this._screen(this.check && this.check.passed ? 'drift' : 'welcomeAgain', at);
+    this._screen(!(this.check && this.check.passed) ? 'welcomeAgain' : this.stayRun ? 'drift' : 'stay', at);
   }
 
   takeSounds() { const s = this.sounds; this.sounds = []; return s; }
@@ -294,10 +308,12 @@ export class ReachCore {
     const nBlocks = this.cfg.blocks.length;
     let lines = []; let prompt = LOOK;
     if (kind === 'welcome' || kind === 'welcomeAgain') {
-      lines = ['Keep your eyes on the circle in the middle of the screen during the whole task.', 'First a short check. A dot will appear four times. Look at the dot each time, then look back at the middle circle.'];
+      lines = ['The camera follows your eyes during this task. First you can see that it works.', 'Blue targets will appear one after another. Look at each target. The yellow ring shows where you are looking, and the target turns green when your eyes reach it.'];
+    } else if (kind === 'stay') {
+      lines = ['Now do NOT look at the targets.', 'Keep your eyes on the middle circle the whole time, also when a target appears. The yellow ring shows where you are looking: keep it on the middle circle.'];
     } else if (kind === 'block') {
       const head = `Part ${this.queue[0].block + 1} of ${nBlocks}`;
-      if (b.feedback === 'veridical') lines = [head, 'Move the white cursor into the middle circle and wait. A blue target will appear.', 'Move straight through the target, quickly.', 'Keep your eyes on the middle circle the whole time. If your eyes move away, the trial stops and is repeated.'];
+      if (b.feedback === 'veridical') lines = [head, 'Move the white cursor into the middle circle and wait. A blue target will appear.', 'Move straight through the target, quickly.', 'Keep your eyes on the middle circle the whole time. If your eyes move away, the trial stops and is repeated.', 'The yellow ring is no longer shown, but your eyes are still followed.'];
       else if (b.feedback === 'clamp') lines = [head, 'From now on the white cursor does not follow your hand. It always moves off to one side.', 'Ignore it. Move your hand straight through the blue target, quickly.', 'Keep your eyes on the middle circle the whole time.'];
       else lines = [head, 'From now on there is no cursor while you move.', 'Move your hand straight through the blue target, quickly.', 'Keep your eyes on the middle circle the whole time.'];
     } else if (kind === 'drift') {
@@ -326,7 +342,7 @@ export class ReachCore {
     // Off the middle by more than driftMaxOffset: measured from the middle, or from a zero taken after failed tries.
     const ref = this.forcedZero || { x: 0, y: 0 };
     const c = this.fix.count(at, cfg.driftMeasureMs - 100);
-    const why = f.n < cfg.minHold ? (c.frames < 2 ? 'nopictures' : c.face < cfg.minHold ? 'noface' : 'unseen') : f.spread > cfg.driftMaxSpread * g.dist ? 'unsteady' : Math.hypot(f.x - ref.x, f.y - ref.y) > cfg.driftMaxOffset * g.dist ? 'away' : null;
+    const why = f.n < cfg.minHold ? (c.frames < 2 ? 'nopictures' : c.face < cfg.minHold ? 'noface' : 'unseen') : f.spread > cfg.driftMaxSpread * g.unit ? 'unsteady' : Math.hypot(f.x - ref.x, f.y - ref.y) > cfg.driftMaxOffset * g.unit ? 'away' : null;
     const ok = !why;
     this.events.push({ t: Math.round(at - this.t0), type: 'drift_check', ok, why, n: f.n, frames: c.frames, face: c.face, x: f.x === null ? null : r1(f.x), y: f.y === null ? null : r1(f.y), spread: f.spread === null ? null : r1(f.spread) });
     if (!ok) {
@@ -337,7 +353,7 @@ export class ReachCore {
         // gaze point when giveUp is off); no steady gaze point at all means the tracker does not work here, and the
         // task ends, or with giveUp off the participant is asked again.
         this.driftFails = 0;
-        if (f.n >= cfg.minHold && (f.spread <= cfg.driftMaxSpread * g.dist || !cfg.giveUp)) { this.events.push({ t: Math.round(at - this.t0), type: 'drift_check_forced' }); this.off = { x: f.x, y: f.y }; this.offRef = { x: f.x, y: f.y }; this.forcedZero = { x: f.x, y: f.y }; }
+        if (f.n >= cfg.minHold && (f.spread <= cfg.driftMaxSpread * g.unit || !cfg.giveUp)) { this.events.push({ t: Math.round(at - this.t0), type: 'drift_check_forced' }); this.off = { x: f.x, y: f.y }; this.offRef = { x: f.x, y: f.y }; this.forcedZero = { x: f.x, y: f.y }; }
         else if (!cfg.giveUp) {
           // The face is there but its points were not trusted (taken for blinks): the points are used as they are.
           const a = this.fix.over(at, cfg.driftMeasureMs - 100, true);
@@ -349,35 +365,78 @@ export class ReachCore {
       } else { this.phase = 'screen'; this.screen = { ...s, note: CHECK_NOTES[why] }; return; }
     } else { this.driftFails = 0; this.off = { x: f.x, y: f.y }; this.offRef = { x: f.x, y: f.y }; }
     this.consecAborts = 0; this.wantDrift = false;
-    if (s.kind === 'welcome' || s.kind === 'welcomeAgain') { this.phase = 'probe'; this.probeI = 0; this.probeSub = 'dot'; this.probeAt = at; this.probeRows = []; return; }
+    if (s.kind === 'welcome' || s.kind === 'welcomeAgain') { this._practice('look', at); return; }
+    if (s.kind === 'stay') { this._practice('stay', at); return; }
     if (s.kind === 'block') this.block = this.queue[0].block;
     this._next(at);
   }
 
-  // The look-at-the-dot check: does a look out to the target distance show in the gaze point?
-  _probe(at) {
-    const cfg = this.cfg;
-    if (this.probeSub === 'dot' && at - this.probeAt >= cfg.probeMs) {
-      const f = this.fix.over(at, cfg.probeUseMs);
-      const a = cfg.probes[this.probeI];
-      const dx = f.n ? f.x - this.off.x : null; const dy = f.n ? f.y - this.off.y : null;
-      const moved = f.n ? Math.hypot(dx, dy) : null;
-      const dir = f.n ? (Math.atan2(-dy, dx) * 180 / Math.PI + 360) % 360 : null;
-      this.probeRows.push({ angle: a, n: f.n, dx: f.n ? r1(dx) : null, dy: f.n ? r1(dy) : null, movedPx: f.n ? r1(moved) : null, directionError: f.n ? r1(wrap180(dir - a)) : null, seen: f.n >= cfg.minSamples && moved > this.win });
-      this.probeSub = 'gap'; this.probeAt = at;
-    } else if (this.probeSub === 'gap' && at - this.probeAt >= cfg.probeGapMs) {
-      this.probeI++; this.probeSub = 'dot'; this.probeAt = at;
-      if (this.probeI >= cfg.probes.length) {
-        const seen = this.probeRows.filter((p) => p.seen).length;
-        const back = this.fix.over(at, cfg.probeGapMs - 200);
-        const backOk = back.n >= cfg.minSamples && Math.hypot(back.x - this.off.x, back.y - this.off.y) <= this.win;
-        const run = { t: Math.round(at - this.t0), windowPx: r1(this.win), targetDistancePx: r1(this.g.dist), probes: this.probeRows, seen, needed: cfg.probeNeed, backAtCentre: backOk, passed: seen >= cfg.probeNeed };
-        this.probeRuns.push(run); this.check = run;
-        this.events.push({ t: run.t, type: 'look_check', passed: run.passed, seen });
-        if (!run.passed && this.recals < cfg.maxRecalibrations) { this._screen('recal', at); return; }
-        this._next(at);
-      }
+  // ---- practice, with the gaze point shown
+
+  _practice(kind, at) {
+    const order = [...this.cfg.targets];
+    for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(this.rnd() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+    this.prac = { order, i: 0, attempt: 1, at, sub: 'on', rows: [] };
+    this.phase = kind;
+    if (kind === 'stay') this._stayTarget(at);
+  }
+
+  // The eyes go to each target: does the gaze point get there?
+  _look(at) {
+    const cfg = this.cfg; const g = this.g; const p = this.prac; const a = p.order[p.i];
+    const from = (f) => { // the gaze point from the middle, as shown: how far out and how far off the target's direction
+      const dx = f.x - this.off.x; const dy = f.y - this.off.y; const t = a * Math.PI / 180;
+      return { dx, dy, moved: Math.hypot(dx, dy), dir: wrap180(Math.atan2(-dy, dx) * 180 / Math.PI - a), error: Math.hypot(dx - g.dist * Math.cos(t), dy + g.dist * Math.sin(t)) };
+    };
+    if (p.sub === 'on') {
+      const m = this._gazeNow(at); const k = m ? from(m) : null;
+      const there = k && k.moved > g.dist / 2 && Math.abs(k.dir) <= 180 / cfg.targets.length;
+      if (!there) p.inAt = null; else if (p.inAt === null || p.inAt === undefined) p.inAt = at;
+      if (there && at - p.inAt >= cfg.lookDwellMs) { p.sub = 'found'; p.foundAt = at; p.took = p.inAt - p.at; this.sounds.push('done'); return; }
+      if (at - p.at < cfg.lookMaxMs) return;
+    } else if (at - p.foundAt < cfg.foundMs) return;
+    const f = this.fix.over(at, cfg.foundMs); const k = f.n ? from(f) : null; const seen = p.sub === 'found';
+    p.rows.push({ angle: a, seen, tookMs: seen ? Math.round(p.took) : null, n: f.n, dx: k ? r1(k.dx) : null, dy: k ? r1(k.dy) : null, movedPx: k ? r1(k.moved) : null, directionError: k ? r1(k.dir) : null, errorPx: k ? r1(k.error) : null });
+    p.i++; p.sub = 'on'; p.at = at; p.inAt = null;
+    if (p.i < p.order.length) return;
+    const seenN = p.rows.filter((r) => r.seen).length;
+    this.check = { t: Math.round(at - this.t0), targetDistancePx: r1(g.dist), zero: { x: r1(this.off.x), y: r1(this.off.y) }, rows: p.rows, seen: seenN, needed: cfg.lookNeed, passed: seenN >= cfg.lookNeed };
+    this.lookRuns.push(this.check); this.prac = null;
+    this.events.push({ t: this.check.t, type: 'look_check', passed: this.check.passed, seen: seenN });
+    if (!this.check.passed && this.recals < cfg.maxRecalibrations) this._screen('recal', at); else this._screen('stay', at);
+  }
+
+  // The eyes stay on the middle while each target shows; the rule of the reaches decides. A look away is told, and
+  // the target comes again.
+  _stayTarget(at) {
+    const p = this.prac; p.at = at; p.sub = 'on';
+    p.tr = { plan: { target: p.order[p.i] }, tTarget: at, base: { ...this.off }, cand: null, outAt: null, evalT: -Infinity, maxDev: 0, maxToward: 0 };
+  }
+
+  _stay(at) {
+    const cfg = this.cfg; const p = this.prac; const tr = p.tr;
+    if (p.sub === 'told') { if (at - p.toldAt >= cfg.abortShowMs) this._stayTarget(at); return; }
+    const broke = this._broke(tr, at);
+    if (p.sub === 'on' && at - p.at >= cfg.stayMs) { p.sub = 'gap'; tr.tEnd = at; }
+    if (!broke && (p.sub !== 'gap' || at - tr.tEnd < cfg.stayGapMs || tr.cand)) return;
+    const n = this.fix.buf.filter((b) => b.ok && b.t >= tr.tTarget && b.t <= (tr.tEnd ?? at)).length;
+    const held = !broke && n >= cfg.minSamples;
+    p.rows.push({ angle: p.order[p.i], attempt: p.attempt, held, points: n, maxDevPx: r1(tr.maxDev), breakAtMs: broke ? Math.round(tr.cand.from - tr.tTarget) : null });
+    if (!held) {
+      this.sounds.push('abort'); this.message = { text: n >= cfg.minSamples ? WORDS.fix_away : WORDS.fix_lost, warn: true };
+      if (p.attempt < cfg.stayTries) { p.attempt++; p.sub = 'told'; p.toldAt = at; return; }
     }
+    p.i++; p.attempt = 1;
+    if (p.i < p.order.length) { this._stayTarget(at); return; }
+    this.stayRun = { t: Math.round(at - this.t0), windowPx: r1(this.win), rows: p.rows, held: p.rows.filter((r) => r.held).length, targets: p.order.length };
+    this.events.push({ t: this.stayRun.t, type: 'stay_practice', held: this.stayRun.held });
+    this.prac = null; this._next(at);
+  }
+
+  // The gaze point as it is now, or null when the last answer is old or cannot be trusted.
+  _gazeNow(at) {
+    const last = this.fix.buf[this.fix.buf.length - 1];
+    return last && at - last.at < 500 ? this.fix.medianAt() : null;
   }
 
   // ---- trials
@@ -402,7 +461,7 @@ export class ReachCore {
     const cfg = this.cfg; const tr = this.tr;
     if (at - this.holdAt < cfg.holdMs) return;
     const f = this.fix.over(at, cfg.holdMs);
-    const resting = f.n >= cfg.minHold && f.spread <= cfg.holdMaxSpread * this.g.dist && Math.hypot(f.x - this.off.x, f.y - this.off.y) <= cfg.holdWindow * this.g.dist;
+    const resting = f.n >= cfg.minHold && f.spread <= cfg.holdMaxSpread * this.g.unit && Math.hypot(f.x - this.off.x, f.y - this.off.y) <= cfg.holdWindow * this.g.unit;
     if (!resting && cfg.enforce) {
       if (this.holdBadAt === null) this.holdBadAt = at;
       if (at - this.holdBadAt > cfg.driftAfterMs) { // the mark is being looked at, by all appearances, and the tracker says otherwise
@@ -417,23 +476,29 @@ export class ReachCore {
     if (resting) {
       // The tracker's zero creeps as the head settles: follow it slowly, and ask for a fresh look when it has gone far.
       this.off.x += cfg.driftRate * (f.x - this.off.x); this.off.y += cfg.driftRate * (f.y - this.off.y);
-      if (Math.hypot(this.off.x - this.offRef.x, this.off.y - this.offRef.y) > cfg.driftCap * this.g.dist) this.wantDrift = true;
+      if (Math.hypot(this.off.x - this.offRef.x, this.off.y - this.offRef.y) > cfg.driftCap * this.g.unit) this.wantDrift = true;
     }
     this.phase = 'target';
   }
 
   _path(tr, at) { if (tr.path.length < 500) tr.path.push([Math.round(at - tr.tTarget), r1(this.hand.x - this.g.cx), r1(this.hand.y - this.g.cy)]); }
 
-  // The fixation rule on the pictures taken during this trial.
   _watch(tr, at) {
+    if (tr.outcome || tr.unwatched || !this._broke(tr, at)) return;
+    tr.breakAt = Math.round(tr.cand.from - tr.tTarget); tr.breakPx = r1(tr.candPx);
+    if (this.cfg.enforce) this._abort('fix_away', at, tr); else { tr.unwatched = true; tr.cand = null; }
+  }
+
+  // The fixation rule on the pictures taken during this trial: true once the eyes have left for certain.
+  _broke(tr, at) {
     const cfg = this.cfg;
-    if (!tr.base || tr.outcome || tr.unwatched) return;
+    if (!tr.base) return false;
     const tMax = tr.tEnd === undefined ? Infinity : tr.tEnd + cfg.postMs;
     if (tr.cand) {
-      if (this.fix.newestT < tr.cand.t + cfg.confirmMs && at < tr.cand.at + cfg.confirmMs + 300) return;
+      if (this.fix.newestT < tr.cand.t + cfg.confirmMs && at < tr.cand.at + cfg.confirmMs + 300) return false;
       const m = this.fix.medianAt(tr.cand.t);
       const dev = m ? this._score(tr, m) : 0;
-      if (m && dev > this.win) { tr.breakAt = Math.round(tr.cand.from - tr.tTarget); tr.breakPx = r1(dev); if (cfg.enforce) { this._abort('fix_away', at, tr); return; } tr.unwatched = true; tr.cand = null; return; }
+      if (m && dev > this.win) { tr.candPx = dev; return true; }
       tr.cand = null; tr.outAt = null;
     }
     for (const b of this.fix.buf) {
@@ -450,6 +515,7 @@ export class ReachCore {
       if (tr.outAt === null) { if (b.t > tMax) continue; tr.outAt = b.t; }
       if (b.t - tr.outAt >= cfg.sustainMs) { tr.cand = { t: b.t, at, from: tr.outAt }; break; }
     }
+    return false;
   }
 
   // How far the gaze point has gone from where it rested: in any direction, or towards the target.
@@ -472,7 +538,7 @@ export class ReachCore {
     tr.tEnd = at; tr.tooSlow = tr.mt > this.cfg.tooSlowMs;
     if (this.closing) { const c = this.closing; this.closing = null; this._store(c.tr, 'ok'); this.done++; this.consecAborts = 0; } // never two open at once
     this.closing = { tr, until: at + this.cfg.closeMs };
-    if (tr.tooSlow) { this.phase = 'slow'; this.msgAt = at; this.message = { text: 'Too slow', warn: true }; } else this._next(at);
+    if (tr.tooSlow) { this.phase = 'slow'; this.msgAt = at; this.message = { text: 'Too slow', warn: true }; } else { this.phase = 'iti'; this.itiAt = at; }
   }
 
   // A finished reach stays open until every picture taken during it has been answered.
@@ -544,11 +610,18 @@ export class ReachCore {
 
   view(at) {
     const g = this.g; const tr = this.tr; const h = this.hand;
-    const v = { phase: this.phase, ring: true, filled: false, cursor: null, target: null, dot: null, lines: null, prompt: null, note: null, message: null, hint: null, progress: this.planned ? this.done / this.planned : 0 };
+    const v = { phase: this.phase, ring: true, filled: false, cursor: null, target: null, found: false, gaze: null, lines: null, prompt: null, note: null, message: null, hint: null, progress: this.planned ? this.done / this.planned : 0 };
     const inStart = Math.hypot(h.x - g.cx, h.y - g.cy) <= g.startR;
     const at2 = (deg, r) => ({ x: g.cx + r * Math.cos(deg * Math.PI / 180), y: g.cy - r * Math.sin(deg * Math.PI / 180) });
     if (this.phase === 'screen') { v.lines = this.screen.lines; v.prompt = this.screen.prompt; v.note = this.screen.note; v.ring = this.screen.kind !== 'done' && this.screen.kind !== 'failed' && this.screen.kind !== 'paused'; }
-    else if (this.phase === 'probe') { if (this.probeSub === 'dot' && this.probeI < this.cfg.probes.length) v.dot = at2(this.cfg.probes[this.probeI], g.dist); }
+    else if (this.phase === 'look' || this.phase === 'stay') {
+      const p = this.prac;
+      if (p.sub === 'on' || p.sub === 'found') { v.target = at2(p.order[p.i], g.dist); v.found = p.sub === 'found'; }
+      if (p.sub === 'told') v.message = this.message;
+      v.hint = this.phase === 'look' ? 'Look at the target' : 'Keep your eyes on the middle circle';
+      const m = this._gazeNow(at);
+      if (m) v.gaze = { x: clamp(g.cx + m.x - this.off.x, g.startR, g.W - g.startR), y: clamp(g.cy + m.y - this.off.y, g.startR, g.H - g.startR) }; // always on the screen
+    }
     else if (this.phase === 'search') { v.cursor = { ...h }; if (at - tr.tStart > this.cfg.searchHintMs) v.hint = 'Move the cursor into the middle circle'; }
     else if (this.phase === 'hold') { v.filled = true; v.cursor = { ...h }; if (this.holdBadAt !== null && at - this.holdBadAt > this.cfg.lookHintMs) v.hint = 'Look at the middle circle'; }
     else if (this.phase === 'target') { v.filled = inStart; v.target = at2(tr.plan.target, g.dist); v.cursor = { ...h }; }
@@ -588,13 +661,15 @@ export class ReachCore {
     return {
       format: 'reach-fixation-1',
       notes: [
+        'geometry.unit is a quarter of the smaller window side (OnPoint\'s target distance): the gaze limits in config are fractions of it. The cursor moves geometry.gain times as far as the mouse, and hand positions are in px of the cursor. After a reach the cursor stays at the endpoint for config.feedbackMs and comes back config.itiMs later.',
+        'practice.look: the eyes were sent to each target with the gaze point shown; a row is seen when the gaze point got there, errorPx is its distance from the target, tookMs when it arrived. practice.stay: the eyes were to stay on the middle while each target showed; held is the fixation rule of the reaches.',
         'Angles in degrees, counter-clockwise from right (OnPoint). handRel is the hand angle minus the target angle where the hand crossed the target distance. clamp is the angle of the cursor path minus the target angle.',
         'outcome ok is a completed reach. fix_away, fix_lost, eyes_closed, no_move and no_reach stopped the trial, and it was given again later in the same cycle (attemptOfTrial counts).',
         'fix.base is where the gaze point rested during the hold (px from the middle of the screen, x right, y down). The trial was stopped when the median of the last gaze points (config.medianN of them) stayed further than fix.windowPx from it for config.sustainMs, in any direction (config.fixRule any; toward: only towards the target), up to config.postMs after the reach. fix.breakAtMs is when it left. maxDevPx is the largest distance in any direction, maxTowardPx the largest towards the target.',
         'gaze rows: ms from target onset, x, y in px from the middle of the screen, trusted (0 during blinks, within config.blinkPadMs of one, and when no face was found), eyelid closure (Fovea tracker; null with saccade.js), frame weight (saccade.js; a blink is a weight under config.minWeight). hand rows: ms from target onset, x, y in px from the middle.',
       ],
       seed: this.seed, config: { ...cfg, colors }, geometry: this.g, clampSign: this.cfg.clampSign,
-      lookCheck: this.check, lookChecks: this.probeRuns, summary: this.summary(), events: this.events, trials: this.trials,
+      practice: { look: this.check, stay: this.stayRun, lookRuns: this.lookRuns }, summary: this.summary(), events: this.events, trials: this.trials,
     };
   }
 }
