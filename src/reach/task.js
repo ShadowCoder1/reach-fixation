@@ -3,7 +3,7 @@
 // text), the mouse through pointer lock as in OnPoint, two tones, and the data
 // at the end. All rules live in core.js; this file only connects it to the
 // browser. The live page gives it the tracker's gaze points through sample().
-import { ReachCore, toCsv } from './core.js?v=1666f4387f';
+import { ReachCore, toCsv } from './core.js?v=73a053f14d';
 // The site build loads every script as name.js?v=<stamp> (tools/build-reach-site.sh): that stamp names the version.
 const BUILD = new URL(import.meta.url).searchParams.get('v') || 'dev';
 

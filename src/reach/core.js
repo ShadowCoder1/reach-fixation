@@ -55,7 +55,10 @@ export const DEFAULTS = {
   // the space bar check: the gaze point of the last second is this close to the middle and scatters this little; failsBeforeRecal failures in a row ask for the dots again
   driftRate: 0.15, driftCap: 0.5, driftMeasureMs: 1000, driftMaxOffset: 0.6, driftMaxSpread: 0.3, failsBeforeRecal: 3,
   probes: [45, 135, 225, 315], probeMs: 1300, probeGapMs: 800, probeUseMs: 600, probeNeed: 3,
-  abortsBeforeReminder: 4, maxAttempts: 8, maxRecalibrations: 4,
+  // maxRecalibrations: how often the task may ask for the dots again (0: never; the zero is then taken from the
+  // space bar check after failsBeforeRecal tries). giveUp: with no dots left, eyes not seen at the space bar check
+  // end the task (true) or the participant is asked again (false).
+  abortsBeforeReminder: 4, maxAttempts: 8, maxRecalibrations: 4, giveUp: true,
   colors: { background: '#000000', start: '#ffffff', target: '#0000ff', cursor: '#ffffff', text: '#ffffff', warn: '#ff0000' },
 };
 
@@ -165,7 +168,7 @@ export class ReachCore {
     this.hand = { x: this.g.cx, y: this.g.cy }; this.handAt = now;
     this.off = { x: 0, y: 0 }; this.offRef = { x: 0, y: 0 };
     this.t0 = now; this.done = 0; this.attempt = 0;
-    this.consecAborts = 0; this.driftFails = 0; this.recals = 0; this.wantDrift = false;
+    this.consecAborts = 0; this.driftFails = 0; this.recals = 0; this.wantDrift = false; this.forcedZero = null;
     this.check = null; this.probeRuns = [];
     this._screen('welcome', now);
   }
@@ -187,7 +190,7 @@ export class ReachCore {
   key(k, at) {
     if (this.phase !== 'screen') return;
     const s = this.screen;
-    if (k === 'c' && s.kind !== 'done' && s.kind !== 'failed' && s.kind !== 'paused') { this._askRecalibration(at, 'key'); return; }
+    if (k === 'c' && this.cfg.maxRecalibrations > 0 && s.kind !== 'done' && s.kind !== 'failed' && s.kind !== 'paused') { this._askRecalibration(at, 'key'); return; }
     if (k !== ' ') return;
     if (s.kind === 'recal') { this._askRecalibration(at, 'screen'); return; }
     if (s.kind === 'done' || s.kind === 'failed' || s.kind === 'paused') return;
@@ -261,7 +264,7 @@ export class ReachCore {
 
   // The page has calibrated again.
   recalibrated(at) {
-    this.fix.reset(); this.off = { x: 0, y: 0 }; this.offRef = { x: 0, y: 0 }; this.driftFails = 0; this.recals++;
+    this.fix.reset(); this.off = { x: 0, y: 0 }; this.offRef = { x: 0, y: 0 }; this.forcedZero = null; this.driftFails = 0; this.recals++;
     this.events.push({ t: Math.round(at - this.t0), type: 'recalibrated' });
     this.request = null;
     this._screen(this.check && this.check.passed ? 'drift' : 'welcomeAgain', at);
@@ -306,17 +309,21 @@ export class ReachCore {
   _measured(at) {
     const cfg = this.cfg; const g = this.g; const s = this.screen;
     const f = this.fix.over(at, cfg.driftMeasureMs - 100);
-    const why = f.n < cfg.minHold ? 'unseen' : f.spread > cfg.driftMaxSpread * g.dist ? 'unsteady' : Math.hypot(f.x, f.y) > cfg.driftMaxOffset * g.dist ? 'away' : null;
+    // Off the middle by more than driftMaxOffset: measured from the middle, or from a zero taken after failed tries.
+    const ref = this.forcedZero || { x: 0, y: 0 };
+    const why = f.n < cfg.minHold ? 'unseen' : f.spread > cfg.driftMaxSpread * g.dist ? 'unsteady' : Math.hypot(f.x - ref.x, f.y - ref.y) > cfg.driftMaxOffset * g.dist ? 'away' : null;
     const ok = !why;
     this.events.push({ t: Math.round(at - this.t0), type: 'drift_check', ok, why, n: f.n, x: f.x === null ? null : r1(f.x), y: f.y === null ? null : r1(f.y), spread: f.spread === null ? null : r1(f.spread) });
     if (!ok) {
       this.driftFails++;
       if (this.driftFails >= cfg.failsBeforeRecal && this.recals < cfg.maxRecalibrations) { this.driftFails = 0; this._screen('recal', at); return; }
       if (this.driftFails >= cfg.failsBeforeRecal) {
-        // Calibrated again as often as allowed. A steady gaze point in an odd place is taken as the zero;
-        // no steady gaze point at all means the tracker does not work here, and the task ends.
+        // Calibrated again as often as allowed. A steady gaze point in an odd place is taken as the zero (any
+        // gaze point when giveUp is off); no steady gaze point at all means the tracker does not work here, and the
+        // task ends, or with giveUp off the participant is asked again.
         this.driftFails = 0;
-        if (f.n >= cfg.minHold && f.spread <= cfg.driftMaxSpread * g.dist) { this.events.push({ t: Math.round(at - this.t0), type: 'drift_check_forced' }); this.off = { x: f.x, y: f.y }; this.offRef = { x: f.x, y: f.y }; }
+        if (f.n >= cfg.minHold && (f.spread <= cfg.driftMaxSpread * g.dist || !cfg.giveUp)) { this.events.push({ t: Math.round(at - this.t0), type: 'drift_check_forced' }); this.off = { x: f.x, y: f.y }; this.offRef = { x: f.x, y: f.y }; this.forcedZero = { x: f.x, y: f.y }; }
+        else if (!cfg.giveUp) { this.phase = 'screen'; this.screen = { ...s, note: CHECK_NOTES[why] }; return; }
         else { this.failed = true; this.events.push({ t: Math.round(at - this.t0), type: 'tracking_failed' }); this._screen('failed', at); return; }
       } else { this.phase = 'screen'; this.screen = { ...s, note: CHECK_NOTES[why] }; return; }
     } else { this.driftFails = 0; this.off = { x: f.x, y: f.y }; this.offRef = { x: f.x, y: f.y }; }

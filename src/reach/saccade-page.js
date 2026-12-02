@@ -5,7 +5,7 @@
 // its ridge fit with the default settings. Nothing of Fovea's own tracker runs on this page. Every camera frame's
 // gaze point, the model's weight for that frame (low during a blink) and whether a face was found go to the task.
 // The participant's data leaves the computer only as the two downloads at the end.
-import { createReach } from './task.js?v=1666f4387f';
+import { createReach } from './task.js?v=73a053f14d';
 
 const SAC = window.Saccade;
 const VERSION = '1.0.0';
@@ -16,7 +16,9 @@ const box = $('box'); const screenEl = $('screen'); const cal = $('cal'); const 
 const reachEl = $('reach'); const endNow = $('endNow'); const holder = $('holder');
 
 function reachConfig() {
-  const c = {};
+  // The dots are done once, at the start, and never again: a failed space bar check is tried once more, then the
+  // gaze point measured there is taken as the zero; a failed look check is written down, not repeated.
+  const c = { maxRecalibrations: 0, giveUp: false, failsBeforeRecal: 2 };
   const three = (n) => [{ name: 'baseline', feedback: 'veridical', cycles: n[0] }, { name: 'clamp', feedback: 'clamp', cycles: n[1] }, { name: 'aftereffect', feedback: 'none', cycles: n[2] }].filter((b) => b.cycles > 0);
   if (q.get('demo')) c.blocks = three([1, 3, 1]);
   const cyc = (q.get('cycles') || '').split(',').map(Number);
@@ -50,8 +52,10 @@ function geom() {
   return { w, h, left: sx + side, top: sy + Math.max(0, window.outerHeight - h - side), dpr: window.devicePixelRatio || 1, sw: screen.width, sh: screen.height };
 }
 const sameGeom = (a, b) => Math.abs(a.w - b.w) <= 4 && Math.abs(a.h - b.h) <= 4 && Math.abs(a.left - b.left) <= 4 && Math.abs(a.top - b.top) <= 4 && a.dpr === b.dpr;
-// A change of zoom or of screen cannot be carried over: the dots are needed again.
+// A change of zoom or of screen is not carried over exactly (the space bar check takes up what is left); it is
+// written into the data.
 const otherScreen = (a, b) => a.dpr !== b.dpr || a.sw !== b.sw || a.sh !== b.sh;
+const screenChanges = [];
 
 // Full screen, asked for only once the camera is allowed (the browser's camera question cannot be answered in
 // full screen). Resolves when the change is made, or at once when it is refused or not possible.
@@ -196,8 +200,7 @@ async function again(kind) {
 }
 
 // A window of another size (full screen left or entered, the window resized): the task is laid out again at once
-// (a trial under way is put back) and the gaze is carried over through the screen, with no new dots. Only a
-// change of zoom or of screen needs them.
+// (a trial under way is put back) and the gaze is carried over through the screen, with no new dots.
 let resizeTimer = 0;
 window.addEventListener('resize', () => {
   lastResizeAt = performance.now();
@@ -205,7 +208,8 @@ window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
     if (!feeding || !calGeom || done) return;
-    if (otherScreen(calGeom, geom())) again('screen');
+    const g = geom();
+    if (otherScreen(calGeom, g)) screenChanges.push({ t: Math.round(performance.now()), devicePixelRatio: g.dpr, screen: [g.sw, g.sh], viewport: [g.w, g.h] });
   }, 400);
 });
 
@@ -220,7 +224,7 @@ function finish() {
   res.json.tracker = {
     name: 'saccade.js', package: '@saccadejs/core', version: VERSION, executionProvider: initInfo ? initInfo.ep : null,
     video: initInfo ? [initInfo.videoWidth, initInfo.videoHeight] : null, model: tracker ? tracker.getModelIdentity() : null,
-    grid: 'defaultGrid13', settleMs: SETTLE_MS, captureMs: CAPTURE_MS, calibrations,
+    grid: 'defaultGrid13', settleMs: SETTLE_MS, captureMs: CAPTURE_MS, calibrations, screenChanges,
     note: 'Gaze points are saccade.js gaze (fractions of the window at calibration) times the window size at calibration, moved by how far the page area has moved on the screen since then, in px of the window at the time. Each gaze row ends with the frame weight; a weight under config.minWeight counts as a blink.',
   };
   try { tracker.dispose(); } catch { /* already stopped */ }
