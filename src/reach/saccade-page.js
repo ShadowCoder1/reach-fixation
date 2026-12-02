@@ -5,7 +5,7 @@
 // its ridge fit with the default settings. Nothing of Fovea's own tracker runs on this page. Every camera frame's
 // gaze point, the model's weight for that frame (low during a blink) and whether a face was found go to the task.
 // The participant's data leaves the computer only as the two downloads at the end.
-import { createReach } from './task.js?v=858270f441';
+import { createReach } from './task.js?v=1666f4387f';
 
 const SAC = window.Saccade;
 const VERSION = '1.0.0';
@@ -32,9 +32,40 @@ function reachConfig() {
 const config = reachConfig();
 const nReaches = (config.blocks || [{ cycles: 3 }, { cycles: 20 }, { cycles: 3 }]).reduce((sum, b) => sum + b.cycles * 8, 0);
 
-let tracker = null; let initInfo = null; let reach = null; let feeding = false; let calSize = null; let busy = false; let done = false;
-let lastFaceAt = -Infinity;
+let tracker = null; let initInfo = null; let reach = null; let feeding = false; let calGeom = null; let busy = false; let done = false;
+let lastFaceAt = -Infinity; let lastResizeAt = -Infinity;
 const calibrations = [];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---- where the page sits on the screen
+// saccade.js gives gaze as fractions of the window it was calibrated in. What the eyes look at is a place on the
+// screen, so when the window later changes (full screen left or entered, the window resized or moved) the gaze is
+// carried over through the screen: the place on the screen at calibration, minus where the page area is now.
+// The page area's place on the screen: Chrome draws no side borders on a Mac and 8 px ones on Windows (as many at
+// the bottom); the rest of the height difference is the tabs and the address bar above the page.
+function geom() {
+  const w = window.innerWidth; const h = window.innerHeight;
+  const side = Math.min(8, Math.max(0, (window.outerWidth - w) / 2));
+  const sx = window.screenX ?? window.screenLeft ?? 0; const sy = window.screenY ?? window.screenTop ?? 0;
+  return { w, h, left: sx + side, top: sy + Math.max(0, window.outerHeight - h - side), dpr: window.devicePixelRatio || 1, sw: screen.width, sh: screen.height };
+}
+const sameGeom = (a, b) => Math.abs(a.w - b.w) <= 4 && Math.abs(a.h - b.h) <= 4 && Math.abs(a.left - b.left) <= 4 && Math.abs(a.top - b.top) <= 4 && a.dpr === b.dpr;
+// A change of zoom or of screen cannot be carried over: the dots are needed again.
+const otherScreen = (a, b) => a.dpr !== b.dpr || a.sw !== b.sw || a.sh !== b.sh;
+
+// Full screen, asked for only once the camera is allowed (the browser's camera question cannot be answered in
+// full screen). Resolves when the change is made, or at once when it is refused or not possible.
+function fullScreen() {
+  const d = document.documentElement;
+  if (document.fullscreenElement || !d.requestFullscreen) return Promise.resolve();
+  try { return Promise.race([d.requestFullscreen().catch(() => {}), sleep(2000)]); } catch { return Promise.resolve(); }
+}
+// Wait until the window has kept its size for half a second (at most 3 s).
+async function settle() {
+  const t0 = performance.now();
+  await sleep(200);
+  while (performance.now() - lastResizeAt < 500 && performance.now() - t0 < 3000) await sleep(100);
+}
 
 // ---- the plain screens
 
@@ -58,7 +89,6 @@ function intro() {
 
 async function start(e) {
   e.target.disabled = true;
-  try { const r = document.documentElement.requestFullscreen && document.documentElement.requestFullscreen(); if (r && r.catch) r.catch(() => {}); } catch { /* no full screen: the window is used */ }
   const status = el('p', 'Starting the camera. Allow the camera when the browser asks.');
   page(el('h1', 'Reaching task'), status);
   tracker = new SAC.SaccadeTracker({
@@ -76,14 +106,17 @@ async function start(e) {
 
 function onFrame(f) {
   if (f.faceFound) lastFaceAt = performance.now();
-  if (!feeding || !reach) return;
-  reach.sample({ t: f.time.capture, x: f.gaze ? f.gaze.x * window.innerWidth : null, y: f.gaze ? f.gaze.y * window.innerHeight : null, weight: f.weight, face: f.faceFound });
+  if (!feeding || !reach || !calGeom) return;
+  const g = geom();
+  const x = f.gaze ? f.gaze.x * calGeom.w + calGeom.left - g.left : null;
+  const y = f.gaze ? f.gaze.y * calGeom.h + calGeom.top - g.top : null;
+  reach.sample({ t: f.time.capture, x, y, weight: f.weight, face: f.faceFound });
 }
 
 function checkCamera() {
   const v = tracker.video; v.muted = true; v.playsInline = true;
   const face = el('p', '');
-  const go = button('Continue', () => { clearInterval(timer); holder.appendChild(v); calibrate('first').then(startTask); });
+  const go = button('Continue', () => { clearInterval(timer); fullScreen(); holder.appendChild(v); calibrate('first').then(startTask); });
   page(el('p', 'Check the picture: your whole face should be in it, with light on your face and not behind you. Sit at a comfortable distance. From now on keep your head still.'), v, face, go);
   const timer = setInterval(() => {
     const seen = performance.now() - lastFaceAt < 600;
@@ -111,12 +144,14 @@ function spaceBar() {
 async function calibrate(kind) {
   busy = true;
   screenEl.hidden = true; cal.hidden = false; target.className = '';
-  let note = kind === 'resized' ? 'The window changed size, so the eye tracking has to be set up again. ' : kind === 'again' ? 'The eye tracking has to be set up again. ' : '';
+  let note = kind === 'screen' ? 'The screen or the page zoom changed, so the eye tracking has to be set up again. ' : kind === 'again' ? 'The eye tracking has to be set up again. ' : '';
   for (;;) {
     calMsg.textContent = `${note}Dots will appear one after another. Look at each dot until it disappears, and keep your head still. Press the space bar to begin.`;
     calMsg.hidden = false;
     await spaceBar();
     calMsg.hidden = true;
+    await fullScreen(); await settle();
+    const g0 = geom();
     tracker.clearCalibration();
     let points = []; let fit = null; let error = null;
     try {
@@ -124,11 +159,11 @@ async function calibrate(kind) {
       fit = tracker.fitCalibration();
     } catch (err) { error = String(err && err.message ? err.message : err); }
     showTarget(null);
-    calibrations.push({ kind, at: new Date().toISOString(), t: Math.round(performance.now()), viewport: [window.innerWidth, window.innerHeight], points: points.length, fit, error });
-    if (!error && fit && points.length >= 9) break;
-    note = error ? `The camera stopped (${error}). ` : 'Your face was not found at enough of the dots. Make sure your whole face is in view of the camera. ';
+    const g1 = geom(); const changed = !sameGeom(g0, g1);
+    calibrations.push({ kind, at: new Date().toISOString(), t: Math.round(performance.now()), viewport: [g1.w, g1.h], pageOnScreen: [g1.left, g1.top], fullScreen: !!document.fullscreenElement, devicePixelRatio: g1.dpr, windowChanged: changed, points: points.length, fit, error });
+    if (!error && fit && points.length >= 9 && !changed) { calGeom = g1; break; }
+    note = changed ? 'The window changed while the dots were shown, so they have to be shown again. ' : error ? `The camera stopped (${error}). ` : 'Your face was not found at enough of the dots. Make sure your whole face is in view of the camera. ';
   }
-  calSize = { w: window.innerWidth, h: window.innerHeight };
   cal.hidden = true; busy = false;
 }
 
@@ -151,22 +186,26 @@ function startTask() {
   }, 300);
 }
 
-// Calibrate again (the task asked for it, or the window changed size), then back to the task.
+// Calibrate again (the task asked for it, or the zoom or the screen changed), then back to the task.
 async function again(kind) {
   if (busy || done) return;
   feeding = false; endNow.hidden = true;
-  reach.close(kind === 'resized');
+  reach.close(kind !== 'again');
   await calibrate(kind);
   reach.open(); feeding = true; reach.recalibrated();
 }
 
-// The gaze points are fractions of the window as it was at calibration: a window of another size needs new dots.
+// A window of another size (full screen left or entered, the window resized): the task is laid out again at once
+// (a trial under way is put back) and the gaze is carried over through the screen, with no new dots. Only a
+// change of zoom or of screen needs them.
 let resizeTimer = 0;
 window.addEventListener('resize', () => {
+  lastResizeAt = performance.now();
+  if (reach && feeding && !done) reach.layout();
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
-    if (!feeding || !calSize || done) return;
-    if (Math.abs(window.innerWidth - calSize.w) > 4 || Math.abs(window.innerHeight - calSize.h) > 4) again('resized');
+    if (!feeding || !calGeom || done) return;
+    if (otherScreen(calGeom, geom())) again('screen');
   }, 400);
 });
 
@@ -182,7 +221,7 @@ function finish() {
     name: 'saccade.js', package: '@saccadejs/core', version: VERSION, executionProvider: initInfo ? initInfo.ep : null,
     video: initInfo ? [initInfo.videoWidth, initInfo.videoHeight] : null, model: tracker ? tracker.getModelIdentity() : null,
     grid: 'defaultGrid13', settleMs: SETTLE_MS, captureMs: CAPTURE_MS, calibrations,
-    note: 'Gaze points are saccade.js gaze (fractions of the window at calibration) times the window size, in px. Each gaze row ends with the frame weight; a weight under config.minWeight counts as a blink.',
+    note: 'Gaze points are saccade.js gaze (fractions of the window at calibration) times the window size at calibration, moved by how far the page area has moved on the screen since then, in px of the window at the time. Each gaze row ends with the frame weight; a weight under config.minWeight counts as a blink.',
   };
   try { tracker.dispose(); } catch { /* already stopped */ }
   const s = res.json.summary; const stopped = s.attempts - s.completed;
@@ -199,6 +238,6 @@ function finish() {
 }
 
 // For tests and for looking in from the console: the task's state and the calibrations so far.
-window.reachTask = { state: () => (reach ? reach.state() : null), calibrations, tracker: () => tracker };
+window.reachTask = { state: () => (reach ? reach.state() : null), calibrations, tracker: () => tracker, geometry: () => ({ now: geom(), cal: calGeom }) };
 
 intro();
