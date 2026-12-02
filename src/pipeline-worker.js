@@ -76,7 +76,7 @@ self.onmessage = (e) => {
     case 'init':
       reply(m.id, (async () => {
         if (!clockMeasured) clockOffset = self.performance.timeOrigin - m.timeOrigin; // the starting guess only
-        const { PipelineCore } = await import('./pipeline-core.js');
+        const { PipelineCore } = await import('./pipeline-core.js?v=bb73259a83');
         core = new PipelineCore({
           options: m.options,
           post: (msg) => self.postMessage(msg),

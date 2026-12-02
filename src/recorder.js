@@ -40,8 +40,8 @@
 // keep up: if the server cannot take data fast enough the backlog grows, is
 // reported, and past a hard limit the recording fails loudly.
 
-import { Muxer, StreamTarget } from '../vendor/mp4-muxer/mp4-muxer.mjs';
-import { bandBytes } from './band.js';
+import { Muxer, StreamTarget } from '../vendor/mp4-muxer/mp4-muxer.mjs?v=bb73259a83';
+import { bandBytes } from './band.js?v=bb73259a83';
 
 const enc = new TextEncoder();
 const HARD_BACKLOG = 384 * 1024 * 1024;

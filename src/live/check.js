@@ -9,8 +9,8 @@
 //
 // No DOM. Runs on the page and in Node.
 
-import { scoreSession } from '../score.js';
-import { pxPerCm } from './profile.js';
+import { scoreSession } from '../score.js?v=bb73259a83';
+import { pxPerCm } from './profile.js?v=bb73259a83';
 
 export const IF_DISTANCES_CM = [50, 60, 70];
 const r = (v, d = 2) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d : null);

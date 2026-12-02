@@ -41,10 +41,10 @@
 // one thread, and a frame is handled after its capture time, so every record
 // up to that time is already there.
 
-import { StimTrack, makeBundle, EstimatorRunner } from '../bundle.js';
-import { createGazeFilter } from '../track/filter.js';
-import { applyCorrection } from './touchup.js';
-import { outsideFittedRange } from './profile.js';
+import { StimTrack, makeBundle, EstimatorRunner } from '../bundle.js?v=bb73259a83';
+import { createGazeFilter } from '../track/filter.js?v=bb73259a83';
+import { applyCorrection } from './touchup.js?v=bb73259a83';
+import { outsideFittedRange } from './profile.js?v=bb73259a83';
 
 // The filter works in degrees. When the viewing distance is not known its
 // tuning assumes this one: it only scales the noise floor and the prior, the

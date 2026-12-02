@@ -21,7 +21,7 @@
 //   {type: 'result', i, t, ok: false, dropped: 'replaced'}   a newer frame took its place
 // t is whatever the sender put in (the frame's capture time on the page clock): it is returned unchanged.
 
-import { prepareInput, gazeToCamera, INPUT_SIZE, INPUT_LEN } from './net-prep.js';
+import { prepareInput, gazeToCamera, INPUT_SIZE, INPUT_LEN } from './net-prep.js?v=bb73259a83';
 
 const post = (m, tr) => self.postMessage(m, tr || []);
 const now = () => performance.now();

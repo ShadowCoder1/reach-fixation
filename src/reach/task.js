@@ -3,7 +3,9 @@
 // text), the mouse through pointer lock as in OnPoint, two tones, and the data
 // at the end. All rules live in core.js; this file only connects it to the
 // browser. The live page gives it the tracker's gaze points through sample().
-import { ReachCore, toCsv } from './core.js';
+import { ReachCore, toCsv } from './core.js?v=bb73259a83';
+// The site build loads every script as name.js?v=<stamp> (tools/build-reach-site.sh): that stamp names the version.
+const BUILD = new URL(import.meta.url).searchParams.get('v') || 'dev';
 
 export function createReach({ root, config = {}, seed = null, id = null, lock = true, mute = false, showGaze = false, onRecalibrate = null, onEnd = null }) {
   root.textContent = '';
@@ -91,7 +93,7 @@ export function createReach({ root, config = {}, seed = null, id = null, lock = 
       const a = d.trial.target * Math.PI / 180; const ux = Math.cos(a); const uy = -Math.sin(a);
       const b = P(d.trial.base); const mx = b.x + d.win * ux; const my = b.y + d.win * uy; const half = g.dist;
       ctx.beginPath(); ctx.moveTo(mx - half * uy, my + half * ux); ctx.lineTo(mx + half * uy, my - half * ux); ctx.strokeStyle = ORANGE; ctx.stroke();
-    } else ring(d.trial ? P(d.trial.base) : z, d.win, ORANGE);
+    } else ring(d.trial ? P(d.trial.base) : z, d.trial ? d.win : d.holdWin, ORANGE);
     ctx.setLineDash([]);
     ctx.beginPath(); ctx.moveTo(z.x - 7, z.y); ctx.lineTo(z.x + 7, z.y); ctx.moveTo(z.x, z.y - 7); ctx.lineTo(z.x, z.y + 7); ctx.strokeStyle = GREY; ctx.stroke();
     for (const p of d.trail) disc(P(p), 2, p.ok ? GREY : '#b03030');
@@ -107,17 +109,18 @@ export function createReach({ root, config = {}, seed = null, id = null, lock = 
         ? `towards the target: ${d.trial.score === null ? '-' : Math.round(d.trial.score)} px, the trial stops past ${Math.round(d.win)}`
         : `from the resting point: ${d.median ? Math.round(Math.hypot(d.median.x - d.trial.base.x, d.median.y - d.trial.base.y)) : '-'} px, the trial stops past ${Math.round(d.win)}`);
     } else {
-      lines.push(`zero (cross): ${where(d.zero)}; gaze to zero ${d.median ? Math.round(Math.hypot(d.median.x - d.zero.x, d.median.y - d.zero.y)) : '-'} px, allowed ${Math.round(d.win)}`);
+      lines.push(`zero (cross): ${where(d.zero)}; gaze to zero ${d.median ? Math.round(Math.hypot(d.median.x - d.zero.x, d.median.y - d.zero.y)) : '-'} px, allowed ${Math.round(d.holdWin)}`);
     }
     lines.push(`${d.rate} answers in the last second, ${d.trusted === null ? 0 : Math.round(d.trusted * 100)}% trusted, eyelid ${d.blink === null ? '-' : d.blink.toFixed(2)}`);
     if (d.lastCheck) {
       const c = d.lastCheck;
-      lines.push(c.n ? `last space bar check: ${c.ok ? 'passed' : 'failed'}, ${Math.round(Math.hypot(c.x, c.y))} px from the middle (max ${Math.round(d.checkMax)}), scatter ${Math.round(c.spread)} (max ${Math.round(d.spreadMax)})` : 'last space bar check: failed, no trusted gaze answers');
+      lines.push(c.n ? `last space bar check: ${c.ok ? 'passed' : `failed (${c.why === 'unsteady' ? 'too much scatter' : c.why === 'away' ? 'too far from the middle' : 'eyes not seen'})`}, ${Math.round(Math.hypot(c.x, c.y))} px from the middle (max ${Math.round(d.checkMax)}), scatter ${Math.round(c.spread)} (max ${Math.round(d.spreadMax)})` : 'last space bar check: failed, no trusted gaze answers');
     }
     if (d.lastStop) {
       const s = d.lastStop;
       lines.push(`last stopped trial: ${s.reason}${s.px !== null ? `, ${Math.round(s.px)} px ${d.rule === 'any' ? 'away' : 'towards the target'} (allowed ${Math.round(d.win)})` : ''}`);
     }
+    lines.push(`version ${BUILD}`);
     const size = Math.max(11, Math.round(g.font * 0.45)); const lh = size * 1.35;
     ctx.font = `${size}px ui-monospace, Menlo, monospace`; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = GREY;
     lines.forEach((l, i) => ctx.fillText(l, 12, g.H - 12 - (lines.length - 1 - i) * lh));
@@ -145,7 +148,7 @@ export function createReach({ root, config = {}, seed = null, id = null, lock = 
     const res = {
       ...d, id, startedAt, savedAt: new Date().toISOString(), userAgent: navigator.userAgent,
       screen: { width: screen.width, height: screen.height, devicePixelRatio: window.devicePixelRatio || 1 },
-      pointerLock: lock, gazeRateHz: gazeN > 1 ? Math.round((gazeN - 1) / ((gazeLast - gazeFirst) / 1000) * 10) / 10 : null,
+      build: BUILD, pointerLock: lock, gazeRateHz: gazeN > 1 ? Math.round((gazeN - 1) / ((gazeLast - gazeFirst) / 1000) * 10) / 10 : null,
     };
     return { json: res, csv: toCsv(d, { id }) };
   }

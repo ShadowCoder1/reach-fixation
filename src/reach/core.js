@@ -24,10 +24,12 @@
 // answers about a tenth of a second late, so a trial stays open to this rule
 // until every picture taken during it, and for 150 ms after it, has been answered.
 // Window and median were set on the two recorded sessions (lab/experiments/
-// reach_fixation_check.py): with half the target distance and seven points,
-// 55 of 55 looks as far as the target distance were caught (median 0.43 s
-// after the look) under either rule; steady fixations stopped by mistake were
-// 1 of 66 with any direction and about 0.2% with the toward-the-target rule.
+// reach_fixation_check.py, WIN_FRAC): towards the target, with seven points,
+// a window of 0.7 of the target distance stopped none of 66 steady fixations
+// and caught 55 of 55 looks as far as the target distance (median 0.43 s after
+// the look); 0.5 stopped about 0.2% of steady fixations, and 0.8 missed a look.
+// The checks that the eyes are on the middle (space bar, hold) are wider still:
+// they only have to show that the person looks at the middle, not where exactly.
 // Times are milliseconds on the page clock (performance.now()).
 
 export const DEFAULTS = {
@@ -41,12 +43,14 @@ export const DEFAULTS = {
   clampSign: 0,          // 1 counter-clockwise, -1 clockwise, 0 drawn at random
   holdMs: 500, feedbackMs: 50, tooSlowMs: 300, tooSlowShowMs: 1500, abortShowMs: 1500,
   noMoveMs: 5000, maxMoveMs: 4000, searchHintMs: 4000, lookHintMs: 1500, driftAfterMs: 6000,
-  fixWindow: 0.5,        // fixation window, as a fraction of the target distance
+  fixWindow: 0.7,        // fixation window during a trial, as a fraction of the target distance
   fixRule: 'toward',     // 'toward': only a shift of the gaze point towards the target stops a trial; 'any': a shift in any direction
   enforce: true,         // false: fixation is measured and stored but never stops a trial
   medianN: 7, maxAgeMs: 350, minSamples: 3, confirmMs: 120, postMs: 150, closeMs: 650,
   blinkThreshold: 0.5, blinkPadMs: 150, lostMs: 600, closedMs: 1500, minHold: 4,
-  driftRate: 0.15, driftCap: 0.5, driftMeasureMs: 700, driftMaxOffset: 0.8, driftMaxSpread: 0.3,
+  holdWindow: 0.8, holdMaxSpread: 0.5, // the hold: the gaze point rests this close to the zero, and scatters this little (fractions of the target distance)
+  // the space bar check: the gaze point of the last second is this close to the middle and scatters this little; failsBeforeRecal failures in a row ask for the dots again
+  driftRate: 0.15, driftCap: 0.7, driftMeasureMs: 1000, driftMaxOffset: 1.2, driftMaxSpread: 0.6, failsBeforeRecal: 3,
   probes: [45, 135, 225, 315], probeMs: 1300, probeGapMs: 800, probeUseMs: 600, probeNeed: 3,
   abortsBeforeReminder: 4, maxAttempts: 8, maxRecalibrations: 4,
   colors: { background: '#000000', start: '#ffffff', target: '#0000ff', cursor: '#ffffff', text: '#ffffff', warn: '#ff0000' },
@@ -135,6 +139,11 @@ const WORDS = {
   no_reach: 'Move all the way through the target',
 };
 const LOOK = 'Look at the middle circle and press the space bar.';
+const CHECK_NOTES = {
+  unseen: 'Your eyes were not seen clearly. Face the screen, keep your eyes open, and press the space bar again.',
+  unsteady: 'The eye tracking was unsteady. Keep your head still, look at the middle circle and press the space bar again.',
+  away: 'Your eyes were not found on the middle circle. Look at it and press the space bar again.',
+};
 
 export class ReachCore {
   constructor({ width, height, config = {}, seed = null, now = 0 }) {
@@ -293,19 +302,20 @@ export class ReachCore {
   _measured(at) {
     const cfg = this.cfg; const g = this.g; const s = this.screen;
     const f = this.fix.over(at, cfg.driftMeasureMs - 100);
-    const ok = f.n >= cfg.minHold && f.spread <= cfg.driftMaxSpread * g.dist && Math.hypot(f.x, f.y) <= cfg.driftMaxOffset * g.dist;
-    this.events.push({ t: Math.round(at - this.t0), type: 'drift_check', ok, n: f.n, x: f.x === null ? null : r1(f.x), y: f.y === null ? null : r1(f.y), spread: f.spread === null ? null : r1(f.spread) });
-    this.lastCheck = { ok, n: f.n, x: f.x, y: f.y, spread: f.spread };
+    const why = f.n < cfg.minHold ? 'unseen' : f.spread > cfg.driftMaxSpread * g.dist ? 'unsteady' : Math.hypot(f.x, f.y) > cfg.driftMaxOffset * g.dist ? 'away' : null;
+    const ok = !why;
+    this.events.push({ t: Math.round(at - this.t0), type: 'drift_check', ok, why, n: f.n, x: f.x === null ? null : r1(f.x), y: f.y === null ? null : r1(f.y), spread: f.spread === null ? null : r1(f.spread) });
+    this.lastCheck = { ok, why, n: f.n, x: f.x, y: f.y, spread: f.spread };
     if (!ok) {
       this.driftFails++;
-      if (this.driftFails >= 2 && this.recals < cfg.maxRecalibrations) { this.driftFails = 0; this._screen('recal', at); return; }
-      if (this.driftFails >= 2) {
+      if (this.driftFails >= cfg.failsBeforeRecal && this.recals < cfg.maxRecalibrations) { this.driftFails = 0; this._screen('recal', at); return; }
+      if (this.driftFails >= cfg.failsBeforeRecal) {
         // Calibrated again as often as allowed. A steady gaze point in an odd place is taken as the zero;
         // no steady gaze point at all means the tracker does not work here, and the task ends.
         this.driftFails = 0;
         if (f.n >= cfg.minHold && f.spread <= cfg.driftMaxSpread * g.dist) { this.events.push({ t: Math.round(at - this.t0), type: 'drift_check_forced' }); this.off = { x: f.x, y: f.y }; this.offRef = { x: f.x, y: f.y }; }
         else { this.failed = true; this.events.push({ t: Math.round(at - this.t0), type: 'tracking_failed' }); this._screen('failed', at); return; }
-      } else { this.phase = 'screen'; this.screen = { ...s, note: 'Your eyes were not found on the middle circle. Look at it and press the space bar again.' }; return; }
+      } else { this.phase = 'screen'; this.screen = { ...s, note: CHECK_NOTES[why] }; return; }
     } else { this.driftFails = 0; this.off = { x: f.x, y: f.y }; this.offRef = { x: f.x, y: f.y }; }
     this.consecAborts = 0; this.wantDrift = false;
     if (s.kind === 'welcome' || s.kind === 'welcomeAgain') { this.phase = 'probe'; this.probeI = 0; this.probeSub = 'dot'; this.probeAt = at; this.probeRows = []; return; }
@@ -361,7 +371,7 @@ export class ReachCore {
     const cfg = this.cfg; const tr = this.tr;
     if (at - this.holdAt < cfg.holdMs) return;
     const f = this.fix.over(at, cfg.holdMs);
-    const resting = f.n >= cfg.minHold && f.spread <= 0.5 * this.win && Math.hypot(f.x - this.off.x, f.y - this.off.y) <= this.win;
+    const resting = f.n >= cfg.minHold && f.spread <= cfg.holdMaxSpread * this.g.dist && Math.hypot(f.x - this.off.x, f.y - this.off.y) <= cfg.holdWindow * this.g.dist;
     if (!resting && cfg.enforce) {
       if (this.holdBadAt === null) this.holdBadAt = at;
       if (at - this.holdBadAt > cfg.driftAfterMs) { // the mark is being looked at, by all appearances, and the tracker says otherwise
@@ -539,7 +549,7 @@ export class ReachCore {
     return {
       median, trail, rate: n, trusted: n ? ok / n : null, blink: last ? last.blink : null, rule: cfg.fixRule,
       face: fx.lastSeenAt !== null && at - fx.lastSeenAt <= cfg.lostMs,
-      zero: { ...this.off }, win: this.win, checkMax: cfg.driftMaxOffset * this.g.dist, spreadMax: cfg.driftMaxSpread * this.g.dist,
+      zero: { ...this.off }, win: this.win, holdWin: cfg.holdWindow * this.g.dist, checkMax: cfg.driftMaxOffset * this.g.dist, spreadMax: cfg.driftMaxSpread * this.g.dist,
       trial: tr ? { base: { x: tr.base.x, y: tr.base.y }, target: tr.plan.target, rule: cfg.fixRule, score: median ? this._score(tr, median) : null } : null,
       lastCheck: this.lastCheck || null, lastStop: this.lastStop || null,
     };

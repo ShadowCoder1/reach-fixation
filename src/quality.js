@@ -16,8 +16,8 @@
 // The camera tier follows research/00-synthesis.md section 6 and is set by the
 // iris diameter in native pixels, not by the stream label.
 
-import { LM } from './landmarks.js';
-import { luma255 } from './band.js';
+import { LM } from './landmarks.js?v=bb73259a83';
+import { luma255 } from './band.js?v=bb73259a83';
 
 const dist = (lm, a, b) => Math.hypot(lm[a * 3] - lm[b * 3], lm[a * 3 + 1] - lm[b * 3 + 1]);
 

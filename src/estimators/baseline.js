@@ -24,7 +24,7 @@
 // the ridge strength, as plain numbers. JSON keeps a double exactly, so a
 // loaded model answers every frame with the same bits as the fitted one.
 
-import { LM } from '../landmarks.js';
+import { LM } from '../landmarks.js?v=bb73259a83';
 
 const BLINK = 0.5;                       // eyeBlink blendshape above this: no estimate
 const LAMBDAS = [1e-4, 1e-3, 1e-2, 1e-1, 1, 10];

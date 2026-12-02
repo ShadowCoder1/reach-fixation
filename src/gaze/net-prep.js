@@ -12,8 +12,8 @@
 
 import {
   normalizeFace, mpii6FromLandmarks, estimateHeadPose, faceCenterFromPose, rotateGaze, vectorToPitchyaw,
-} from '../track/normalize.js';
-import { pinholeCamera } from '../track/geometry.js';
+} from '../track/normalize.js?v=bb73259a83';
+import { pinholeCamera } from '../track/geometry.js?v=bb73259a83';
 
 export const FOCAL_PX_1080 = 1360;
 export const INPUT_SIZE = 224;

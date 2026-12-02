@@ -26,15 +26,15 @@
 // States: 'setup' (the page with the buttons), 'starting', 'stimulus' (targets
 // are shown: a touch-up, a check or a calibration), 'live' (the gaze point).
 
-import { readOptions, listCameras, pickDefaultCamera, openCamera, openVideoFile, attachSource, cameraPermissionState, Pipeline, hasWebGL2, NO_WEBGL2_TEXT } from '../capture.js';
-import { screenInfo, settleGeometry, cameraErrorText, fillCameraSelect, drawCameraOverlay, setLines, positionHints, pageHints, fillTable } from '../page-common.js';
-import { Stimulus, readDisplayGeometry } from '../stimulus.js';
-import { LiveTracker, ASSUMED_DISTANCE_CM, ASSUMED_PX_PER_CM } from './tracker.js';
-import { touchupFromRows, sigmaFromProfile } from './touchup.js';
-import { scoreRun, describeRun } from './check.js';
-import { buildProfile, profileMismatch, pxPerCm, pxPerDegree, ESTIMATOR_NAME_RE, DEFAULT_LIVE_ESTIMATOR } from './profile.js';
-import { LiveView } from './view.js';
-import { NetMerge } from '../gaze/net-merge.js';
+import { readOptions, listCameras, pickDefaultCamera, openCamera, openVideoFile, attachSource, cameraPermissionState, Pipeline, hasWebGL2, NO_WEBGL2_TEXT } from '../capture.js?v=bb73259a83';
+import { screenInfo, settleGeometry, cameraErrorText, fillCameraSelect, drawCameraOverlay, setLines, positionHints, pageHints, fillTable } from '../page-common.js?v=bb73259a83';
+import { Stimulus, readDisplayGeometry } from '../stimulus.js?v=bb73259a83';
+import { LiveTracker, ASSUMED_DISTANCE_CM, ASSUMED_PX_PER_CM } from './tracker.js?v=bb73259a83';
+import { touchupFromRows, sigmaFromProfile } from './touchup.js?v=bb73259a83';
+import { scoreRun, describeRun } from './check.js?v=bb73259a83';
+import { buildProfile, profileMismatch, pxPerCm, pxPerDegree, ESTIMATOR_NAME_RE, DEFAULT_LIVE_ESTIMATOR } from './profile.js?v=bb73259a83';
+import { LiveView } from './view.js?v=bb73259a83';
+import { NetMerge } from '../gaze/net-merge.js?v=bb73259a83';
 
 const opts = readOptions();
 const q0 = new URLSearchParams(location.search);
@@ -846,7 +846,7 @@ function enterLive() {
 async function openSpeak() {
   if (S.mode !== 'live' || S.speakOn) return;
   if (!S.speak) {
-    const [{ createBoard }, lexicon] = await Promise.all([import('../speak/board.js'), fetch(new URL('../speak/lexicon.json', import.meta.url)).then((r) => r.json())]);
+    const [{ createBoard }, lexicon] = await Promise.all([import('../speak/board.js?v=bb73259a83'), fetch(new URL('../speak/lexicon.json', import.meta.url)).then((r) => r.json())]);
     if (!S.speak) S.speak = createBoard({ root: $('speak'), lexicon, voice: !q0.get('mute'), leaveHint: SIMPLE ? 'Press Escape to stop.' : 'Press T to leave.' });
   }
   if (S.mode !== 'live') return;
@@ -863,7 +863,7 @@ function closeSpeak() { S.speakOn = false; const el = $('speak'); if (el) el.hid
 async function openReach() {
   if (S.mode !== 'live' || S.reachOn) return;
   if (!S.reach) {
-    const { createReach } = await import('../reach/task.js');
+    const { createReach } = await import('../reach/task.js?v=bb73259a83');
     if (!S.reach) {
       S.reach = createReach({
         root: $('reach'), config: reachConfig(), seed: q0.has('seed') ? Number(q0.get('seed')) : null, id: q0.get('id') || q0.get('PROLIFIC_PID') || null,

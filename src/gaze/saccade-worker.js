@@ -18,7 +18,7 @@
 //   {type: 'result', i, t, ok: false, why}
 //   {type: 'result', i, t, ok: false, dropped: 'replaced' | 'failed'}
 
-import { extractEyeStrip, EYE_W, EYE_H } from './saccade-crop.js';
+import { extractEyeStrip, EYE_W, EYE_H } from './saccade-crop.js?v=bb73259a83';
 
 const post = (m, tr) => self.postMessage(m, tr || []);
 const now = () => performance.now();

@@ -34,7 +34,7 @@
 // as the midpoint of that eye's corners (close to the inter-pupil distance and
 // steadier than the iris points).
 
-import { LM } from './landmarks.js';
+import { LM } from './landmarks.js?v=bb73259a83';
 
 const even = (v) => 2 * Math.round(v / 2);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));

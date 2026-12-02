@@ -22,8 +22,8 @@
 //   {type: 'calibration', c}          a fit was made
 //   {type: 'live_error', i, t, message}   the estimator threw: it is switched off
 
-import { StimTrack, makeBundle, EstimatorRunner, stimKey } from './bundle.js';
-import { scoreSession } from './score.js';
+import { StimTrack, makeBundle, EstimatorRunner, stimKey } from './bundle.js?v=bb73259a83';
+import { scoreSession } from './score.js?v=bb73259a83';
 
 const LABEL_WAIT_MS = 120; // longest a frame waits for the stimulus log to reach its time
 

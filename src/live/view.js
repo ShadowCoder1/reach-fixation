@@ -19,7 +19,7 @@
 // minus the canvas origin on the display, the rule the stimulus engine logs
 // its targets by (readDisplayGeometry in stimulus.js).
 
-import { readDisplayGeometry } from '../stimulus.js';
+import { readDisplayGeometry } from '../stimulus.js?v=bb73259a83';
 
 export const MIN_RING_PX = 12;
 const MAX_RING_PX = 400;

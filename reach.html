@@ -1,13 +1,4 @@
 <!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>Reaching task</title>
-<!-- The reaching task with enforced fixation is the live page with task=reach. Options in the address are kept:
-     demo=1 (40 reaches), cycles=3,20,3 (baseline, clamp, no feedback; 8 reaches a cycle), clamp=15 or -15 (degrees,
-     counter-clockwise positive; drawn at random when left out), window=0.5 (fixation window as a fraction of the
-     target distance), nofix=1 (fixation measured, never enforced), id=..., seed=... -->
-<script>location.replace('live.html?task=reach' + (location.search.length > 1 ? '&' + location.search.slice(1) : ''));</script>
-</head>
-<body></body>
-</html>
+<html lang="en"><head><meta charset="utf-8"><title>Reaching task</title>
+<script>location.replace('live.html?task=reach' + (location.search.length > 1 ? '&' + location.search.slice(1) : '') + '&t=' + Date.now());</script>
+</head><body><p><a href="live.html?task=reach">Reaching task</a></p></body></html>

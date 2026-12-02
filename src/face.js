@@ -23,9 +23,9 @@
 // with the larger eye distance is used, and the count is reported per frame:
 // with two faces in view MediaPipe tracks both boxes from frame to frame.
 
-import { FaceLandmarker, FilesetResolver } from '../vendor/mediapipe/vision_bundle.mjs';
-import { LM, EYE_BLENDSHAPES, N_LANDMARKS } from './landmarks.js';
-import { hasWebGL2, NO_WEBGL2_TEXT } from './capture.js';
+import { FaceLandmarker, FilesetResolver } from '../vendor/mediapipe/vision_bundle.mjs?v=bb73259a83';
+import { LM, EYE_BLENDSHAPES, N_LANDMARKS } from './landmarks.js?v=bb73259a83';
+import { hasWebGL2, NO_WEBGL2_TEXT } from './capture.js?v=bb73259a83';
 
 export { LM, EYE_BLENDSHAPES, N_LANDMARKS };
 

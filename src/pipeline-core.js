@@ -14,13 +14,13 @@
 // and page event times arrive with their records. The worker's own clock is
 // used only for durations.
 
-import { createFaceStage } from './face.js';
-import { BandTracker, readBand, lumaStatsOfRect } from './band.js';
-import { irisDiameterPx, bandStats, QualityMonitor } from './quality.js';
-import { Recorder } from './recorder.js';
-import { roundArray, roundObject } from './bundle.js';
-import { LM } from './landmarks.js';
-import { NetFeed } from './gaze/net-feed.js';
+import { createFaceStage } from './face.js?v=bb73259a83';
+import { BandTracker, readBand, lumaStatsOfRect } from './band.js?v=bb73259a83';
+import { irisDiameterPx, bandStats, QualityMonitor } from './quality.js?v=bb73259a83';
+import { Recorder } from './recorder.js?v=bb73259a83';
+import { roundArray, roundObject } from './bundle.js?v=bb73259a83';
+import { LM } from './landmarks.js?v=bb73259a83';
+import { NetFeed } from './gaze/net-feed.js?v=bb73259a83';
 
 const OVERLAY_POINTS = [LM.R_OUTER, LM.R_INNER, LM.L_INNER, LM.L_OUTER, LM.R_IRIS, LM.L_IRIS];
 const CLOCK_FRAMES = 30;      // frames used to tie the stream's clock to the page's
@@ -191,7 +191,7 @@ export class PipelineCore {
     l.fail = fail;
     try {
       if (typeof Worker === 'undefined') throw new Error('no Worker in this context');
-      l.worker = new Worker(new URL('./live-worker.js', import.meta.url), { type: 'module' });
+      l.worker = new Worker(new URL('./live-worker.js?v=bb73259a83', import.meta.url), { type: 'module' });
       l.worker.onmessage = (e) => {
         const m = e.data;
         if (m.type === 'row') { l.done += 1; recorder.live(m.line); this.post({ type: 'pred', i: m.i, t: m.t, pred: m.pred }); }

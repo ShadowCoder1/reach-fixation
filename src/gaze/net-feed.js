@@ -19,7 +19,7 @@
 //   {type: 'net', i, t, ok, pitch, yaw, fc, prepMs, inferMs, why, dropped}   see gaze-net-worker.js
 //   {type: 'net_status', state, text, info}
 
-import { cropBBox } from './saccade-crop.js';
+import { cropBBox } from './saccade-crop.js?v=bb73259a83';
 
 const POOL = 3;
 
@@ -35,7 +35,7 @@ export class NetFeed {
     const o = this.options.gazeNet && typeof this.options.gazeNet === 'object' ? this.options.gazeNet : {};
     this.kind = o.kind === 'saccade' ? 'saccade' : 'unigaze';
     try {
-      this.worker = new Worker(new URL(this.kind === 'saccade' ? './saccade-worker.js' : './gaze-net-worker.js', import.meta.url), { type: 'module' });
+      this.worker = new Worker(new URL(this.kind === 'saccade' ? './saccade-worker.js?v=bb73259a83' : './gaze-net-worker.js?v=bb73259a83', import.meta.url), { type: 'module' });
     } catch (err) {
       this._fail(`The gaze network could not be started (${String(err && err.message || err)}).`);
       return;
@@ -46,7 +46,7 @@ export class NetFeed {
     this.worker.postMessage({
       // Next to the pages (models/, ort/), so that the same files work on the local server and under a site's sub-path.
       type: 'init', modelUrl: o.modelUrl || new URL(this.kind === 'saccade' ? '../../models/saccade_eye_embedding.onnx' : '../../models/unigaze_b16_joint.fp16.onnx', import.meta.url).href,
-      ortUrl: o.ortUrl || new URL('../../ort/ort.webgpu.min.mjs', import.meta.url).href, ortBase: o.ortBase || new URL('../../ort/', import.meta.url).href, provider: o.provider || null,
+      ortUrl: o.ortUrl || new URL('../../ort/ort.webgpu.min.mjs?v=bb73259a83', import.meta.url).href, ortBase: o.ortBase || new URL('../../ort/', import.meta.url).href, provider: o.provider || null,
     });
   }
 

@@ -52,7 +52,7 @@ import {
   mat3, mat3Mul, mat3T, mat3Inv, mat3Diag, mat3Col, mat3FromRows, mat3MulVec, mat3TMulVec,
   rodriguesToMat, solvePnP, pinholeCamera, focalFromVerticalFov,
   vectorToPitchYaw, pitchYawToVector, applyHomography,
-} from './geometry.js';
+} from './geometry.js?v=bb73259a83';
 
 export const SOURCE_COMMIT = '7c5bba4ee79f72cd65c714017d6f7ce6d684c0c2';
 const allFinite = (a) => { for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false; return true; };

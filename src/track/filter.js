@@ -6,7 +6,7 @@
  * used upstream of the gaze estimate (the geometry stays same-frame).
  *
  * Usage
- *   import { createGazeFilter } from "./filter.js";
+ *   import { createGazeFilter } from "./filter.js?v=bb73259a83";
  *   const f = createGazeFilter({ unitsPerDegree: 38 });   // pixels per degree
  *   const out = f.push({ t: 1234.5, x: 410, y: 300, face: true, quality: 0.9 });
  *

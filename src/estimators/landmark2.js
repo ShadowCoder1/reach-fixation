@@ -33,7 +33,7 @@
 // and rotation columns.
 // Nothing here is filtered over time.
 
-import { LM } from '../landmarks.js';
+import { LM } from '../landmarks.js?v=bb73259a83';
 
 const BLINK = 0.5;              // eyeBlink blendshape above this: no estimate
 const LAMBDA = 1e-3;            // ridge strength, standardised columns

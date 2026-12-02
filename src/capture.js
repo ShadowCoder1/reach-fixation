@@ -394,12 +394,12 @@ export class Pipeline {
 
   async init() {
     if (this.options.worker === false) {
-      const { PipelineCore } = await import('./pipeline-core.js');
+      const { PipelineCore } = await import('./pipeline-core.js?v=bb73259a83');
       this.core = new PipelineCore({ options: this.options, post: (m) => this._message(m), nowMain: () => performance.now() });
       this.faceConfig = await this.core.init();
     } else {
       // A classic worker: MediaPipe's loader needs importScripts.
-      this.worker = new Worker(new URL('./pipeline-worker.js', import.meta.url));
+      this.worker = new Worker(new URL('./pipeline-worker.js?v=bb73259a83', import.meta.url));
       this.worker.onmessage = (e) => this._message(e.data);
       // A worker that dies takes every pending answer with it: fail them, so
       // that nothing on the page waits for ever.

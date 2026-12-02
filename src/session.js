@@ -8,8 +8,8 @@
 // range as they are needed, a few megabytes at a time, so a long session does
 // not have to fit in memory.
 
-import { StimTrack, makeBundle } from './bundle.js';
-import { bandBytes } from './band.js';
+import { StimTrack, makeBundle } from './bundle.js?v=bb73259a83';
+import { bandBytes } from './band.js?v=bb73259a83';
 
 // Lines of a .jsonl file. A line that is not valid JSON stops the load with a
 // message that names it, unless bad is a list: then the line is skipped and

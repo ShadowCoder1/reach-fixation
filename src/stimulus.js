@@ -1,6 +1,6 @@
 // Fovea stimulus engine.
 //
-//   import { Stimulus } from './stimulus.js'
+//   import { Stimulus } from './stimulus.js?v=bb73259a83'
 //   const stim = new Stimulus({ canvas, protocol, clock: () => performance.now(),
 //                               onLog, onEvent, timeScale: 1, autoAdvance: false })
 //   await stim.run()         resolves when the protocol ends, rejects on abort

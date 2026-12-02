@@ -17,7 +17,7 @@
 //
 // Licence: the weights are ModelGo MG-NC-RAI-2.0 (research use, non-commercial). A reference, not for shipping.
 
-import { PRIOR_OG_ZERO } from './unigaze-prior.js';
+import { PRIOR_OG_ZERO } from './unigaze-prior.js?v=bb73259a83';
 
 export const CAMERA_ABOVE_MM = 3.7;      // as lab/experiments/owner_teacher.py (CAMERA_ABOVE_PAGE_MM)
 export const ASSUMED_PX_PER_CM = 43;     // when the screen diagonal is not known (the page's own assumption)
