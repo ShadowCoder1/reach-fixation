@@ -1,11 +1,12 @@
-// The reaching task (core.js, task.js) with saccade.js as the eye tracker, used as its authors publish it:
-// @saccadejs/core 1.0.0 (https://github.com/jspsych/saccadejs, MIT), loaded by reach-saccade.html from jsDelivr
-// with its integrity hash. Its camera and face pipeline, its eye model (it checks the model's bytes itself),
-// its 13-dot calibration grid with the default timing (1 s to settle, 0.5 s of frames per dot), its target, and
-// its ridge fit with the default settings. Nothing of Fovea's own tracker runs on this page. Every camera frame's
-// gaze point, the model's weight for that frame (low during a blink) and whether a face was found go to the task.
+// The reaching task (core.js, task.js) with saccade.js as the eye tracker (@saccadejs/core 1.0.0, MIT,
+// https://github.com/jspsych/saccadejs, loaded by reach-saccade.html from jsDelivr with its integrity hash): its
+// face landmarks, eye crop, eye model (it checks the model's bytes itself), 13-dot calibration grid with the
+// default timing (1 s to settle, 0.5 s of frames per dot), target and ridge fit. It runs on its own thread where
+// the browser allows it (saccade-tracker.js). Nothing of Fovea's own tracker runs on this page. Every camera
+// frame's gaze point, the model's weight for it (low during a blink) and whether a face was found go to the task.
 // The participant's data leaves the computer only as the two downloads at the end.
-import { createReach } from './task.js?v=5e909301d9';
+import { createReach } from './task.js?v=350d3df4d4';
+import { openTracker } from './saccade-tracker.js?v=350d3df4d4';
 
 const SAC = window.Saccade;
 const VERSION = '1.0.0';
@@ -34,7 +35,7 @@ function reachConfig() {
 const config = reachConfig();
 const nReaches = (config.blocks || [{ cycles: 3 }, { cycles: 20 }, { cycles: 3 }]).reduce((sum, b) => sum + b.cycles * 8, 0);
 
-let tracker = null; let initInfo = null; let reach = null; let feeding = false; let calGeom = null; let busy = false; let done = false;
+let tracker = null; let initInfo = null; let pageThreadWhy = null; let reach = null; let feeding = false; let calGeom = null; let busy = false; let done = false;
 let lastFaceAt = -Infinity; let lastResizeAt = -Infinity; let lastFrameAt = -Infinity; let restarts = 0;
 // The frames during the dots: how many arrive a second and saccade.js's quality score of an open eye for this
 // person, camera and light. The task's blink limit and its frame counts are set from them.
@@ -98,20 +99,29 @@ async function start(e) {
   e.target.disabled = true;
   const status = el('p', 'Starting the camera. Allow the camera when the browser asks.');
   page(el('h1', 'Reaching task'), status);
-  tracker = new SAC.SaccadeTracker({
-    onProgress: ({ stage, loaded, total }) => {
-      if (stage === 'camera') status.textContent = 'Starting the camera. Allow the camera when the browser asks.';
-      else if (stage === 'model' && total) status.textContent = `Loading the eye tracker: ${(loaded / 1e6).toFixed(0)} of ${(total / 1e6).toFixed(0)} MB`;
-      else if (stage !== 'ready') status.textContent = 'Loading the eye tracker.';
-    },
-  });
-  try { initInfo = await tracker.init(); } catch (err) { fail(`The camera or the eye tracker could not start (${err && err.message ? err.message : err}).`); return; }
+  const onProgress = ({ stage, loaded, total }) => {
+    if (stage === 'camera') status.textContent = 'Starting the camera. Allow the camera when the browser asks.';
+    else if (stage === 'model' && total) status.textContent = `Loading the eye tracker: ${(loaded / 1e6).toFixed(0)} of ${(total / 1e6).toFixed(0)} MB`;
+    else if (stage !== 'ready') status.textContent = 'Loading the eye tracker.';
+  };
+  try { ({ tracker, info: initInfo, why: pageThreadWhy } = await openTracker(onProgress, !q.get('noworker'))); } catch (err) { fail(`The camera or the eye tracker could not start (${err && err.message ? err.message : err}).`); return; }
   tracker.onFrame(onFrame);
   tracker.start();
   checkCamera();
 }
 
+// saccade.js on the page's thread goes on by a timer when the video stops giving pictures, reading the last one
+// again and again; such a frame says nothing about the eyes.
+let lastPicture = -1;
+function repeated(f) {
+  if (tracker.thread === 'worker' || f.time.source !== 'callback' || !tracker.video.getVideoPlaybackQuality) return false;
+  const n = tracker.video.getVideoPlaybackQuality().totalVideoFrames;
+  const same = n === lastPicture; lastPicture = n;
+  return same;
+}
+
 function onFrame(f) {
+  if (repeated(f)) return;
   lastFrameAt = performance.now();
   if (f.faceFound) lastFaceAt = performance.now();
   if (calFrames) { calFrames.n++; if (f.faceFound && typeof f.weight === 'number') calFrames.w.push(f.weight); }
@@ -125,7 +135,7 @@ function onFrame(f) {
 function checkCamera() {
   const v = tracker.video; v.muted = true; v.playsInline = true;
   const face = el('p', '');
-  const go = button('Continue', () => { clearInterval(timer); fullScreen(); holder.appendChild(v); calibrate('first').then(startTask); });
+  const go = button('Continue', () => { clearInterval(timer); fullScreen(); if (tracker.hidePreview) tracker.hidePreview(); else holder.appendChild(v); calibrate('first').then(startTask); });
   go.disabled = true;
   page(el('p', 'Check the picture: your whole face should be in it, with light on your face and not behind you. Sit at a comfortable distance. From now on keep your head still.'), v, face, go);
   const timer = setInterval(() => {
@@ -172,9 +182,10 @@ async function calibrate(kind) {
     showTarget(null);
     const g1 = geom(); const changed = !sameGeom(g0, g1);
     const cf = calFrames; calFrames = null;
-    calibrations.push({ kind, at: new Date().toISOString(), t: Math.round(performance.now()), viewport: [g1.w, g1.h], pageOnScreen: [g1.left, g1.top], fullScreen: !!document.fullscreenElement, devicePixelRatio: g1.dpr, windowChanged: changed, points: points.length, fit, error });
-    if (!error && fit && points.length >= 9 && !changed) { calGeom = g1; setFrameStats(cf); break; }
-    note = changed ? 'The window changed while the dots were shown, so they have to be shown again. ' : error ? `The camera stopped (${error}). ` : 'Your face was not found at enough of the dots. Make sure your whole face is in view of the camera. ';
+    const few = cf.n < 26; // two pictures a dot: fewer, and the camera has stopped
+    calibrations.push({ kind, at: new Date().toISOString(), t: Math.round(performance.now()), viewport: [g1.w, g1.h], pageOnScreen: [g1.left, g1.top], fullScreen: !!document.fullscreenElement, devicePixelRatio: g1.dpr, windowChanged: changed, points: points.length, pictures: cf.n, fit, error });
+    if (!error && !few && fit && points.length >= 9 && !changed) { calGeom = g1; setFrameStats(cf); break; }
+    note = changed ? 'The window changed while the dots were shown, so they have to be shown again. ' : error || few ? 'The camera stopped sending pictures. Make sure no other program is using it. ' : 'Your face was not found at enough of the dots. Make sure your whole face is in view of the camera. ';
   }
   cal.hidden = true; busy = false;
 }
@@ -208,6 +219,7 @@ function startTask() {
   setInterval(() => {
     if (!feeding || done || performance.now() - lastFrameAt < 2000) return;
     restarts++; lastFrameAt = performance.now();
+    if (tracker.thread === 'worker') return;
     try { const p = tracker.video.play(); if (p && p.catch) p.catch(() => {}); } catch { /* not playable */ }
   }, 1000);
   window.addEventListener('beforeunload', (e) => { if (!done && reach && reach.hasData()) { e.preventDefault(); e.returnValue = ''; } });
@@ -250,7 +262,7 @@ function finish() {
   reach.close(false); reachEl.hidden = true;
   try { if (document.fullscreenElement) document.exitFullscreen(); } catch { /* not in full screen */ }
   res.json.tracker = {
-    name: 'saccade.js', package: '@saccadejs/core', version: VERSION, executionProvider: initInfo ? initInfo.ep : null,
+    name: 'saccade.js', package: '@saccadejs/core', version: VERSION, executionProvider: initInfo ? initInfo.ep : null, thread: tracker.thread, pageThreadWhy,
     video: initInfo ? [initInfo.videoWidth, initInfo.videoHeight] : null, model: tracker ? tracker.getModelIdentity() : null,
     grid: 'defaultGrid13', settleMs: SETTLE_MS, captureMs: CAPTURE_MS, calibrations, frameStats, screenChanges, videoRestarts: restarts,
     note: 'Gaze points are saccade.js gaze (fractions of the window at calibration) times the window size at calibration, moved by how far the page area has moved on the screen since then, in px of the window at the time. Each gaze row ends with the frame weight; a weight under config.minWeight counts as a blink.',

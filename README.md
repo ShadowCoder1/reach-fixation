@@ -1,6 +1,6 @@
 # Reaching task with fixation
 
-Centre-out reaching to eight targets with a webcam check that the eyes stay on the centre. The eye tracker is saccade.js (`@saccadejs/core` 1.0.0, https://github.com/jspsych/saccadejs), used as published: its 13-dot calibration with the default timing and its default fit.
+Centre-out reaching to eight targets with a webcam check that the eyes stay on the centre. The eye tracker is saccade.js (`@saccadejs/core` 1.0.0, https://github.com/jspsych/saccadejs), its 13-dot calibration with the default timing, its eye model and its default fit. In Chrome and Edge it runs on its own thread, so it does not slow the cursor down.
 
 Open: https://shadowcoder1.github.io/reach-fixation/
 
