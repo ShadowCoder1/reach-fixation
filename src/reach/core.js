@@ -20,16 +20,19 @@
 //     from that zero towards the target than the window (fixRule 'any': in any
 //     direction), and no blink follows within 120 ms, or
 //   - no face has been seen for 0.6 s, or the eyes stay shut for 1.5 s.
-// Points during a blink and 150 ms either side are not trusted. The tracker
+// Points during a blink and 150 ms either side are not trusted. A blink is an
+// eyelid figure of 0.5 or more (Fovea's tracker), or with saccade.js a frame
+// weight under 0.2: on the two recorded sessions 98-100% of frames with the lids
+// half shut or more scored under 0.2, open eyes 0.36 to 0.48. The tracker
 // answers about a tenth of a second late, so a trial stays open to this rule
 // until every picture taken during it, and for 150 ms after it, has been answered.
 // Window and median were set on the two recorded sessions (lab/experiments/
-// reach_fixation_check.py, WIN_FRAC): towards the target, with seven points,
-// a window of 0.7 of the target distance stopped none of 66 steady fixations
-// and caught 55 of 55 looks as far as the target distance (median 0.43 s after
-// the look); 0.5 stopped about 0.2% of steady fixations, and 0.8 missed a look.
-// The checks that the eyes are on the middle (space bar, hold) are wider still:
-// they only have to show that the person looks at the middle, not where exactly.
+// reach_fixation_check.py, WIN_FRAC): towards the target, with seven points and
+// a window of half the target distance, 55 of 55 looks as far as the target were
+// caught (median 0.43 s after the look) and about 0.2% of steady fixations were
+// stopped by mistake. The space bar check lets the gaze point be a little off the
+// middle (0.6 of the target distance), as a webcam tracker is; from then on the
+// task measures from where the gaze point landed, not from the middle itself.
 // Times are milliseconds on the page clock (performance.now()).
 
 export const DEFAULTS = {
@@ -43,14 +46,14 @@ export const DEFAULTS = {
   clampSign: 0,          // 1 counter-clockwise, -1 clockwise, 0 drawn at random
   holdMs: 500, feedbackMs: 50, tooSlowMs: 300, tooSlowShowMs: 1500, abortShowMs: 1500,
   noMoveMs: 5000, maxMoveMs: 4000, searchHintMs: 4000, lookHintMs: 1500, driftAfterMs: 6000,
-  fixWindow: 0.7,        // fixation window during a trial, as a fraction of the target distance
+  fixWindow: 0.5,        // fixation window during a trial, as a fraction of the target distance
   fixRule: 'toward',     // 'toward': only a shift of the gaze point towards the target stops a trial; 'any': a shift in any direction
   enforce: true,         // false: fixation is measured and stored but never stops a trial
   medianN: 7, maxAgeMs: 350, minSamples: 3, confirmMs: 120, postMs: 150, closeMs: 650,
-  blinkThreshold: 0.5, blinkPadMs: 150, lostMs: 600, closedMs: 1500, minHold: 4,
-  holdWindow: 0.8, holdMaxSpread: 0.5, // the hold: the gaze point rests this close to the zero, and scatters this little (fractions of the target distance)
+  blinkThreshold: 0.5, minWeight: 0.2, blinkPadMs: 150, lostMs: 600, closedMs: 1500, minHold: 4,
+  holdWindow: 0.5, holdMaxSpread: 0.25, // the hold: the gaze point rests this close to the zero, and scatters this little (fractions of the target distance)
   // the space bar check: the gaze point of the last second is this close to the middle and scatters this little; failsBeforeRecal failures in a row ask for the dots again
-  driftRate: 0.15, driftCap: 0.7, driftMeasureMs: 1000, driftMaxOffset: 1.2, driftMaxSpread: 0.6, failsBeforeRecal: 3,
+  driftRate: 0.15, driftCap: 0.5, driftMeasureMs: 1000, driftMaxOffset: 0.6, driftMaxSpread: 0.3, failsBeforeRecal: 3,
   probes: [45, 135, 225, 315], probeMs: 1300, probeGapMs: 800, probeUseMs: 600, probeNeed: 3,
   abortsBeforeReminder: 4, maxAttempts: 8, maxRecalibrations: 4,
   colors: { background: '#000000', start: '#ffffff', target: '#0000ff', cursor: '#ffffff', text: '#ffffff', warn: '#ff0000' },
@@ -95,7 +98,8 @@ export class Fixation {
   push(s) {
     const o = this.o;
     const seen = !!s.face;
-    const blinking = typeof s.blink === 'number' && s.blink >= o.blinkThreshold;
+    // A blink: Fovea's eyelid figure, or saccade.js's frame weight, which falls under 0.2 with the lids coming down.
+    const blinking = (typeof s.blink === 'number' && s.blink >= o.blinkThreshold) || (typeof s.weight === 'number' && s.weight < o.minWeight);
     if (seen) this.lastSeenAt = s.at;
     if (blinking) {
       this.lastBlinkAt = s.at;
@@ -104,7 +108,7 @@ export class Fixation {
     }
     const ok = seen && !blinking && Number.isFinite(s.x) && Number.isFinite(s.y) && s.at - this.lastBlinkAt > o.blinkPadMs;
     if (ok) this.lastValidAt = s.at;
-    this.buf.push({ t: s.t, at: s.at, x: ok ? s.x : (Number.isFinite(s.x) ? s.x : null), y: ok ? s.y : (Number.isFinite(s.y) ? s.y : null), ok, blink: typeof s.blink === 'number' ? s.blink : null });
+    this.buf.push({ t: s.t, at: s.at, x: ok ? s.x : (Number.isFinite(s.x) ? s.x : null), y: ok ? s.y : (Number.isFinite(s.y) ? s.y : null), ok, blink: typeof s.blink === 'number' ? s.blink : null, weight: typeof s.weight === 'number' ? s.weight : null });
     if (s.t > this.newestT) this.newestT = s.t;
     while (this.buf.length && s.at - this.buf[0].at > 9000) this.buf.shift();
   }
@@ -220,10 +224,10 @@ export class ReachCore {
     }
   }
 
-  // A gaze answer. x, y in px of the window (null when there is none), blink 0 to 1, face found or not.
+  // A gaze answer. x, y in px of the window (null when there is none), blink 0 to 1 (eyelid) or weight 0 to 1 (saccade.js), face found or not.
   gaze(s) {
     const g = this.g;
-    this.fix.push({ t: s.t, at: s.at, x: Number.isFinite(s.x) ? s.x - g.cx : null, y: Number.isFinite(s.y) ? s.y - g.cy : null, blink: s.blink, face: s.face });
+    this.fix.push({ t: s.t, at: s.at, x: Number.isFinite(s.x) ? s.x - g.cx : null, y: Number.isFinite(s.y) ? s.y - g.cy : null, blink: s.blink, weight: s.weight, face: s.face });
     if (this.tr && this.tr.tTarget !== undefined) this._watch(this.tr, s.at);
     if (this.closing) this._close(s.at);
   }
@@ -305,7 +309,6 @@ export class ReachCore {
     const why = f.n < cfg.minHold ? 'unseen' : f.spread > cfg.driftMaxSpread * g.dist ? 'unsteady' : Math.hypot(f.x, f.y) > cfg.driftMaxOffset * g.dist ? 'away' : null;
     const ok = !why;
     this.events.push({ t: Math.round(at - this.t0), type: 'drift_check', ok, why, n: f.n, x: f.x === null ? null : r1(f.x), y: f.y === null ? null : r1(f.y), spread: f.spread === null ? null : r1(f.spread) });
-    this.lastCheck = { ok, why, n: f.n, x: f.x, y: f.y, spread: f.spread };
     if (!ok) {
       this.driftFails++;
       if (this.driftFails >= cfg.failsBeforeRecal && this.recals < cfg.maxRecalibrations) { this.driftFails = 0; this._screen('recal', at); return; }
@@ -464,7 +467,6 @@ export class ReachCore {
     else if (this.tr) this._drop('superseded', at); // the next trial had begun its search: it goes back to the front
     if (this.closing && this.closing.tr === tr) this.closing = null;
     this._store(tr, reason);
-    this.lastStop = { reason, px: tr.breakPx ?? null, target: tr.plan.target };
     this._requeue(tr.plan, at);
     this.consecAborts++;
     if (this.consecAborts >= this.cfg.abortsBeforeReminder) this.wantDrift = true;
@@ -504,8 +506,8 @@ export class ReachCore {
         zero: tr.off ? { x: r1(tr.off.x), y: r1(tr.off.y) } : null, maxDevPx: tr.maxDev === undefined ? null : r1(tr.maxDev), maxTowardPx: tr.maxToward === undefined ? null : r1(tr.maxToward), rule: this.cfg.fixRule,
         breakAtMs: tr.breakAt ?? null, breakPx: tr.breakPx ?? null, points: inTrial.length, trusted: inTrial.filter((b) => b.ok).length,
       },
-      // gaze: [ms from target onset, x, y (px from the middle, y down), trusted 1/0, eyelid closure 0 to 1]; hand: [ms, x, y]
-      gaze: pts.map((b) => [Math.round(b.t - tr.tTarget), b.x === null ? null : Math.round(b.x), b.y === null ? null : Math.round(b.y), b.ok ? 1 : 0, b.blink === null ? null : Math.round(b.blink * 100) / 100]),
+      // gaze: [ms from target onset, x, y (px from the middle, y down), trusted 1/0, eyelid closure 0 to 1, saccade.js frame weight 0 to 1]; hand: [ms, x, y]
+      gaze: pts.map((b) => [Math.round(b.t - tr.tTarget), b.x === null ? null : Math.round(b.x), b.y === null ? null : Math.round(b.y), b.ok ? 1 : 0, b.blink === null ? null : Math.round(b.blink * 100) / 100, b.weight === null || b.weight === undefined ? null : Math.round(b.weight * 1000) / 1000]),
       hand: tr.path,
     });
   }
@@ -532,27 +534,6 @@ export class ReachCore {
       if (tr.cursorAngle !== null) v.cursor = at2(tr.cursorAngle, g.dist);
     } else if (this.phase === 'slow' || this.phase === 'abort') v.message = this.message;
     return v;
-  }
-
-  // For the gaze overlay (showgaze=1): where the tracker puts the eyes and what the rules compare that with.
-  // Positions in px from the middle of the screen, x right, y down, as the tracker gave them.
-  debug(at) {
-    const cfg = this.cfg; const fx = this.fix; const buf = fx.buf;
-    const trail = []; let n = 0; let ok = 0;
-    for (let i = buf.length - 1; i >= 0 && at - buf[i].at <= 1000; i--) {
-      n++; if (buf[i].ok) ok++;
-      if (buf[i].x !== null && buf[i].y !== null) trail.push({ x: buf[i].x, y: buf[i].y, ok: buf[i].ok });
-    }
-    const last = buf.length ? buf[buf.length - 1] : null;
-    const median = fx.medianAt();
-    const tr = this.tr && this.tr.base && this.tr.tTarget !== undefined && !this.tr.outcome ? this.tr : null;
-    return {
-      median, trail, rate: n, trusted: n ? ok / n : null, blink: last ? last.blink : null, rule: cfg.fixRule,
-      face: fx.lastSeenAt !== null && at - fx.lastSeenAt <= cfg.lostMs,
-      zero: { ...this.off }, win: this.win, holdWin: cfg.holdWindow * this.g.dist, checkMax: cfg.driftMaxOffset * this.g.dist, spreadMax: cfg.driftMaxSpread * this.g.dist,
-      trial: tr ? { base: { x: tr.base.x, y: tr.base.y }, target: tr.plan.target, rule: cfg.fixRule, score: median ? this._score(tr, median) : null } : null,
-      lastCheck: this.lastCheck || null, lastStop: this.lastStop || null,
-    };
   }
 
   // ---- the data
@@ -582,7 +563,7 @@ export class ReachCore {
         'Angles in degrees, counter-clockwise from right (OnPoint). handRel is the hand angle minus the target angle where the hand crossed the target distance. clamp is the angle of the cursor path minus the target angle.',
         'outcome ok is a completed reach. fix_away, fix_lost, eyes_closed, no_move and no_reach stopped the trial, and it was given again later in the same cycle (attemptOfTrial counts).',
         'fix.base is where the gaze point rested during the hold (px from the middle of the screen, x right, y down). The trial was stopped when the median of the last gaze points (config.medianN of them) moved further than fix.windowPx from it towards the target (config.fixRule toward; any: in any direction), up to config.postMs after the reach. maxDevPx is the largest distance in any direction, maxTowardPx the largest towards the target.',
-        'gaze rows: ms from target onset, x, y in px from the middle of the screen, trusted (0 during blinks and when no face was found), eyelid closure. hand rows: ms from target onset, x, y in px from the middle.',
+        'gaze rows: ms from target onset, x, y in px from the middle of the screen, trusted (0 during blinks, within config.blinkPadMs of one, and when no face was found), eyelid closure (Fovea tracker; null with saccade.js), frame weight (saccade.js; a blink is a weight under config.minWeight). hand rows: ms from target onset, x, y in px from the middle.',
       ],
       seed: this.seed, config: { ...cfg, colors }, geometry: this.g, clampSign: this.cfg.clampSign,
       lookCheck: this.check, lookChecks: this.probeRuns, summary: this.summary(), events: this.events, trials: this.trials,

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reaching task</title>
+<!-- The reaching task with enforced fixation, with saccade.js (@saccadejs/core 1.0.0, MIT) as the eye tracker,
+     as its authors publish it. Options in the address: demo=1 (40 reaches), cycles=3,20,3 (baseline, clamp,
+     no feedback; 8 reaches a cycle), clamp=15 or -15, window=0.5, fixrule=any, nofix=1, id=..., seed=...,
+     showgaze=1 (a grey dot where the tracker puts the eyes; setting up only). -->
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #fff; font-family: sans-serif; }
+  #screen { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; overflow: auto; }
+  #screen[hidden] { display: none; }
+  #box { max-width: 680px; padding: 24px; font-size: 20px; line-height: 1.45; }
+  #box h1 { font-size: 30px; font-weight: normal; margin: 0 0 18px; }
+  #box p { margin: 0 0 14px; }
+  #box .muted { color: #aaa; font-size: 16px; }
+  #box .warn { color: #ff4d4d; }
+  #box a { color: #8cc8ff; margin: 0 12px; }
+  button { font: inherit; font-size: 18px; color: #fff; background: #000; border: 2px solid #fff; padding: 8px 24px; margin-top: 10px; cursor: pointer; }
+  button:disabled { opacity: 0.35; cursor: default; }
+  #box video { display: block; width: 360px; max-width: 80vw; margin: 6px auto 14px; transform: scaleX(-1); border: 1px solid #444; }
+  /* The camera element must stay rendered for frames to arrive: hidden by size and opacity, never display: none. */
+  #holder { position: fixed; left: 0; top: 0; width: 2px; height: 2px; opacity: 0; overflow: hidden; pointer-events: none; }
+  #holder video { width: 2px; height: 2px; }
+  /* saccade.js's calibration target (plugin-calibrate 1.0.0): a white dot of 20 px, a ring of four times that
+     which shrinks onto the dot while the eyes settle and turns green while the frames are taken. */
+  #cal { position: fixed; inset: 0; background: #000; cursor: none; z-index: 20; }
+  #cal[hidden] { display: none; }
+  #calMsg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(640px, 86vw); text-align: center; font-size: 20px; line-height: 1.45; }
+  #target { position: absolute; width: 0; height: 0; display: none; }
+  #target.on { display: block; }
+  #target .dot { position: absolute; width: 20px; height: 20px; left: -10px; top: -10px; border-radius: 50%; background: #fff; }
+  #target .ring { position: absolute; box-sizing: border-box; width: 80px; height: 80px; left: -40px; top: -40px; border-radius: 50%; border: 3px solid #38bdf8; opacity: 0.9; }
+  #target.settle .ring { animation: shrink 1000ms linear forwards; }
+  #target.capture .ring { transform: scale(0.25); border-color: #4ade80; }
+  @keyframes shrink { from { transform: scale(1); } to { transform: scale(0.25); } }
+  #reach { position: fixed; inset: 0; z-index: 10; }
+  #reach[hidden] { display: none; }
+  #endNow { position: fixed; left: 50%; bottom: 7%; transform: translateX(-50%); z-index: 15; }
+  #endNow[hidden] { display: none; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/@saccadejs/core@1.0.0/dist/index.browser.min.js" integrity="sha384-FQ1r9reOJuIq1u8REXcp+3Whmron3FiCfSdL0dnE0yoyLtOXh0ODyFR/VPJLp2a3" crossorigin="anonymous"></script>
+</head>
+<body>
+<div id="screen"><div id="box"></div></div>
+<div id="cal" hidden><div id="calMsg"></div><div id="target"><div class="ring"></div><div class="dot"></div></div></div>
+<div id="reach" hidden></div>
+<button id="endNow" hidden>End the task now and get the data</button>
+<div id="holder"></div>
+<script type="module" src="./src/reach/saccade-page.js?v=858270f441"></script>
+</body>
+</html>

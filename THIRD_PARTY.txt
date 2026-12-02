@@ -1,7 +1,9 @@
-Third-party files in this site
+Third-party code used by this site
 
-models/saccade_eye_embedding.onnx and src/gaze/saccade-crop.js (port of its eye crop)
-  saccade.js, https://github.com/jspsych/saccadejs, release 1.0.0
+saccade.js, @saccadejs/core 1.0.0, https://github.com/jspsych/saccadejs
+  Loaded by task.html from https://cdn.jsdelivr.net/npm/@saccadejs/core@1.0.0/dist/index.browser.min.js (with its
+  integrity hash). It loads onnxruntime-web 1.29.0 (MIT, Microsoft) and @mediapipe/tasks-vision 0.10.35 (Apache-2.0,
+  Google) from jsDelivr, its eye-embedding model 1.0.0 from jsDelivr, and MediaPipe's face_landmarker.task from Google.
   MIT License. Copyright (c) the saccade.js authors (jspsych/saccadejs)
   Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
   documentation files (the "Software"), to deal in the Software without restriction, including without
@@ -13,7 +15,3 @@ models/saccade_eye_embedding.onnx and src/gaze/saccade-crop.js (port of its eye 
   NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-ort/  onnxruntime-web 1.31.1, https://github.com/microsoft/onnxruntime, MIT License, Copyright (c) Microsoft Corporation
-
-vendor/  see vendor/VENDORED.txt (MediaPipe tasks-vision and the Face Landmarker model, Apache-2.0; mp4-muxer, MIT)

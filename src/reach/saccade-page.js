@@ -1,0 +1,204 @@
+// The reaching task (core.js, task.js) with saccade.js as the eye tracker, used as its authors publish it:
+// @saccadejs/core 1.0.0 (https://github.com/jspsych/saccadejs, MIT), loaded by reach-saccade.html from jsDelivr
+// with its integrity hash. Its camera and face pipeline, its eye model (it checks the model's bytes itself),
+// its 13-dot calibration grid with the default timing (1 s to settle, 0.5 s of frames per dot), its target, and
+// its ridge fit with the default settings. Nothing of Fovea's own tracker runs on this page. Every camera frame's
+// gaze point, the model's weight for that frame (low during a blink) and whether a face was found go to the task.
+// The participant's data leaves the computer only as the two downloads at the end.
+import { createReach } from './task.js?v=858270f441';
+
+const SAC = window.Saccade;
+const VERSION = '1.0.0';
+const SETTLE_MS = 1000; const CAPTURE_MS = 500;
+const q = new URLSearchParams(location.search);
+const $ = (id) => document.getElementById(id);
+const box = $('box'); const screenEl = $('screen'); const cal = $('cal'); const calMsg = $('calMsg'); const target = $('target');
+const reachEl = $('reach'); const endNow = $('endNow'); const holder = $('holder');
+
+function reachConfig() {
+  const c = {};
+  const three = (n) => [{ name: 'baseline', feedback: 'veridical', cycles: n[0] }, { name: 'clamp', feedback: 'clamp', cycles: n[1] }, { name: 'aftereffect', feedback: 'none', cycles: n[2] }].filter((b) => b.cycles > 0);
+  if (q.get('demo')) c.blocks = three([1, 3, 1]);
+  const cyc = (q.get('cycles') || '').split(',').map(Number);
+  if (cyc.length === 3 && cyc.every((v) => Number.isInteger(v) && v >= 0 && v <= 200) && cyc.some((v) => v > 0)) c.blocks = three(cyc);
+  const cl = Number(q.get('clamp'));
+  if (q.has('clamp') && Number.isFinite(cl) && Math.abs(cl) <= 90) { c.clampDeg = Math.abs(cl); c.clampSign = cl < 0 ? -1 : 1; }
+  const fw = Number(q.get('window'));
+  if (fw >= 0.2 && fw <= 1) c.fixWindow = fw;
+  if (q.get('nofix')) c.enforce = false;
+  if (q.get('fixrule') === 'any') c.fixRule = 'any';
+  return c;
+}
+const config = reachConfig();
+const nReaches = (config.blocks || [{ cycles: 3 }, { cycles: 20 }, { cycles: 3 }]).reduce((sum, b) => sum + b.cycles * 8, 0);
+
+let tracker = null; let initInfo = null; let reach = null; let feeding = false; let calSize = null; let busy = false; let done = false;
+let lastFaceAt = -Infinity;
+const calibrations = [];
+
+// ---- the plain screens
+
+function el(tag, text, cls) { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; }
+function page(...parts) {
+  box.textContent = ''; for (const p of parts) if (p) box.appendChild(p);
+  screenEl.hidden = false; cal.hidden = true;
+}
+function button(label, onClick) { const b = el('button', label); b.addEventListener('click', onClick); return b; }
+function fail(text) { page(el('h1', 'Something went wrong'), el('p', text), el('p', 'Reload the page to try again.', 'muted')); }
+
+function intro() {
+  if (!SAC || !SAC.SaccadeTracker) { fail('The eye tracker (saccade.js) could not be loaded. Check the internet connection.'); return; }
+  const minutes = Math.max(2, Math.round(nReaches * 3.3 / 60 + 2));
+  page(el('h1', 'Reaching task'),
+    el('p', `A reaching task with eye tracking, about ${minutes} minutes. Use a mouse or a trackpad.`),
+    el('p', 'Sit as you normally do, with your whole face in view of the camera and light on your face, and keep your head still. The camera picture stays on this computer: only numbers are kept (where the eyes and the hand were).'),
+    el('p', 'Use Chrome or Edge on a laptop or desktop computer.', 'muted'),
+    button('Start', start));
+}
+
+async function start(e) {
+  e.target.disabled = true;
+  try { const r = document.documentElement.requestFullscreen && document.documentElement.requestFullscreen(); if (r && r.catch) r.catch(() => {}); } catch { /* no full screen: the window is used */ }
+  const status = el('p', 'Starting the camera. Allow the camera when the browser asks.');
+  page(el('h1', 'Reaching task'), status);
+  tracker = new SAC.SaccadeTracker({
+    onProgress: ({ stage, loaded, total }) => {
+      if (stage === 'camera') status.textContent = 'Starting the camera. Allow the camera when the browser asks.';
+      else if (stage === 'model' && total) status.textContent = `Loading the eye tracker: ${(loaded / 1e6).toFixed(0)} of ${(total / 1e6).toFixed(0)} MB`;
+      else if (stage !== 'ready') status.textContent = 'Loading the eye tracker.';
+    },
+  });
+  try { initInfo = await tracker.init(); } catch (err) { fail(`The camera or the eye tracker could not start (${err && err.message ? err.message : err}).`); return; }
+  tracker.onFrame(onFrame);
+  tracker.start();
+  checkCamera();
+}
+
+function onFrame(f) {
+  if (f.faceFound) lastFaceAt = performance.now();
+  if (!feeding || !reach) return;
+  reach.sample({ t: f.time.capture, x: f.gaze ? f.gaze.x * window.innerWidth : null, y: f.gaze ? f.gaze.y * window.innerHeight : null, weight: f.weight, face: f.faceFound });
+}
+
+function checkCamera() {
+  const v = tracker.video; v.muted = true; v.playsInline = true;
+  const face = el('p', '');
+  const go = button('Continue', () => { clearInterval(timer); holder.appendChild(v); calibrate('first').then(startTask); });
+  page(el('p', 'Check the picture: your whole face should be in it, with light on your face and not behind you. Sit at a comfortable distance. From now on keep your head still.'), v, face, go);
+  const timer = setInterval(() => {
+    const seen = performance.now() - lastFaceAt < 600;
+    face.textContent = seen ? 'Face found.' : 'No face found yet.'; face.className = seen ? '' : 'warn'; go.disabled = !seen;
+  }, 200);
+}
+
+// ---- calibration, as saccade.js does it
+
+function showTarget(t, phase) {
+  if (!t) { target.className = ''; return; }
+  target.style.left = `${t.x * 100}%`; target.style.top = `${t.y * 100}%`;
+  target.className = '';
+  void target.offsetWidth; // restart the ring's shrink for every dot
+  target.className = `on ${phase}`;
+}
+
+function spaceBar() {
+  return new Promise((resolve) => {
+    const h = (e) => { if (e.key === ' ') { e.preventDefault(); window.removeEventListener('keydown', h); resolve(); } };
+    window.addEventListener('keydown', h);
+  });
+}
+
+async function calibrate(kind) {
+  busy = true;
+  screenEl.hidden = true; cal.hidden = false; target.className = '';
+  let note = kind === 'resized' ? 'The window changed size, so the eye tracking has to be set up again. ' : kind === 'again' ? 'The eye tracking has to be set up again. ' : '';
+  for (;;) {
+    calMsg.textContent = `${note}Dots will appear one after another. Look at each dot until it disappears, and keep your head still. Press the space bar to begin.`;
+    calMsg.hidden = false;
+    await spaceBar();
+    calMsg.hidden = true;
+    tracker.clearCalibration();
+    let points = []; let fit = null; let error = null;
+    try {
+      points = await SAC.runCalibration(tracker, SAC.defaultGrid13(), { settleMs: SETTLE_MS, captureMs: CAPTURE_MS }, { showTarget });
+      fit = tracker.fitCalibration();
+    } catch (err) { error = String(err && err.message ? err.message : err); }
+    showTarget(null);
+    calibrations.push({ kind, at: new Date().toISOString(), t: Math.round(performance.now()), viewport: [window.innerWidth, window.innerHeight], points: points.length, fit, error });
+    if (!error && fit && points.length >= 9) break;
+    note = error ? `The camera stopped (${error}). ` : 'Your face was not found at enough of the dots. Make sure your whole face is in view of the camera. ';
+  }
+  calSize = { w: window.innerWidth, h: window.innerHeight };
+  cal.hidden = true; busy = false;
+}
+
+// ---- the task
+
+function startTask() {
+  screenEl.hidden = true; reachEl.hidden = false;
+  reach = createReach({
+    root: reachEl, config, seed: q.has('seed') ? Number(q.get('seed')) : null, id: q.get('id') || q.get('PROLIFIC_PID') || null,
+    lock: !q.get('nolock'), mute: !!q.get('mute'), showGaze: !!(q.get('showgaze') || q.get('gaze')),
+    onRecalibrate: () => { again('again'); },
+    onEnd: () => { finish(); },
+  });
+  reach.open(); feeding = true;
+  window.addEventListener('beforeunload', (e) => { if (!done && reach && reach.hasData()) { e.preventDefault(); e.returnValue = ''; } });
+  // Paused (Escape): the mouse shows, with a button to end the task here and keep what was done.
+  setInterval(() => {
+    const paused = !!(reach && feeding && !done && reach.state().screen === 'paused');
+    endNow.hidden = !paused; reachEl.style.cursor = paused ? 'default' : 'none';
+  }, 300);
+}
+
+// Calibrate again (the task asked for it, or the window changed size), then back to the task.
+async function again(kind) {
+  if (busy || done) return;
+  feeding = false; endNow.hidden = true;
+  reach.close(kind === 'resized');
+  await calibrate(kind);
+  reach.open(); feeding = true; reach.recalibrated();
+}
+
+// The gaze points are fractions of the window as it was at calibration: a window of another size needs new dots.
+let resizeTimer = 0;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (!feeding || !calSize || done) return;
+    if (Math.abs(window.innerWidth - calSize.w) > 4 || Math.abs(window.innerHeight - calSize.h) > 4) again('resized');
+  }, 400);
+});
+
+endNow.addEventListener('click', () => finish());
+
+function finish() {
+  if (done || !reach) return;
+  done = true; feeding = false; endNow.hidden = true;
+  const res = reach.result();
+  reach.close(false); reachEl.hidden = true;
+  try { if (document.fullscreenElement) document.exitFullscreen(); } catch { /* not in full screen */ }
+  res.json.tracker = {
+    name: 'saccade.js', package: '@saccadejs/core', version: VERSION, executionProvider: initInfo ? initInfo.ep : null,
+    video: initInfo ? [initInfo.videoWidth, initInfo.videoHeight] : null, model: tracker ? tracker.getModelIdentity() : null,
+    grid: 'defaultGrid13', settleMs: SETTLE_MS, captureMs: CAPTURE_MS, calibrations,
+    note: 'Gaze points are saccade.js gaze (fractions of the window at calibration) times the window size, in px. Each gaze row ends with the frame weight; a weight under config.minWeight counts as a blink.',
+  };
+  try { tracker.dispose(); } catch { /* already stopped */ }
+  const s = res.json.summary; const stopped = s.attempts - s.completed;
+  const name = `reach-${res.json.id ? `${String(res.json.id).replace(/[^A-Za-z0-9_-]/g, '')}-` : ''}${new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')}`;
+  const links = el('p');
+  for (const [label, text, type, ext] of [['Download everything (JSON)', JSON.stringify(res.json), 'application/json', 'json'], ['Download the trial table (CSV)', res.csv, 'text/csv', 'csv']]) {
+    const a = el('a', label); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = `${name}.${ext}`; links.appendChild(a);
+  }
+  page(el('h1', s.ended === 'finished' ? 'Finished. Thank you.' : s.ended === 'tracking_failed' ? 'The task ended early' : 'The task was ended early'),
+    el('p', `${s.completed} of ${s.planned} reaches made. ${stopped} ${stopped === 1 ? 'trial was' : 'trials were'} stopped and given again (${s.stopped.eyesMoved} because the eyes left the middle, ${s.stopped.eyesNotSeen + s.stopped.eyesClosed} because the eyes were shut or not seen, ${s.stopped.noMovement + s.stopped.noReach} because the hand did not move).`),
+    s.ended === 'tracking_failed' ? el('p', 'The eye tracking did not work well enough on this computer.') : null,
+    s.lookCheckPassed === false ? el('p', 'The check at the start (looking at four dots) was not passed: on this computer a look at the target may go unnoticed.', 'muted') : null,
+    links);
+}
+
+// For tests and for looking in from the console: the task's state and the calibrations so far.
+window.reachTask = { state: () => (reach ? reach.state() : null), calibrations, tracker: () => tracker };
+
+intro();
