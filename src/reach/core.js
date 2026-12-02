@@ -17,8 +17,9 @@
 // is the trial's own zero. From target onset to the end of the feedback the
 // trial is stopped and repeated later in the same cycle when
 //   - the gaze point (median of the last seven trusted points) has gone further
-//     from that zero towards the target than the window (fixRule 'any': in any
-//     direction), and no blink follows within 120 ms, or
+//     from that zero than the window, in any direction, and has stayed out for
+//     100 ms (fixRule 'toward': only the part towards the target counts), and no
+//     blink follows within 120 ms, or
 //   - no face has been seen for 0.6 s, or the eyes stay shut for 1.5 s.
 // Points during a blink and 150 ms either side are not trusted. A blink is an
 // eyelid figure of 0.5 or more (Fovea's tracker), or with saccade.js a frame
@@ -26,11 +27,11 @@
 // half shut or more scored under 0.2, open eyes 0.36 to 0.48. The tracker
 // answers about a tenth of a second late, so a trial stays open to this rule
 // until every picture taken during it, and for 150 ms after it, has been answered.
-// Window and median were set on the two recorded sessions (lab/experiments/
-// reach_fixation_check.py, WIN_FRAC): towards the target, with seven points and
-// a window of half the target distance, 55 of 55 looks as far as the target were
-// caught (median 0.43 s after the look) and about 0.2% of steady fixations were
-// stopped by mistake. The space bar check lets the gaze point be a little off the
+// Set on three recordings of one person (lab/experiments/reach_fixation_rules.py):
+// with a window of 0.6 of the target distance none of 105 steady fixations was
+// stopped, and all 55 looks as far as the target were caught, as were glances of
+// 200 ms. The 'toward' rule saw only 4 in 10 looks when the target could be in any
+// of the eight directions. The space bar check lets the gaze point be a little off the
 // middle (0.6 of the target distance), as a webcam tracker is; from then on the
 // task measures from where the gaze point landed, not from the middle itself.
 // Times are milliseconds on the page clock (performance.now()).
@@ -46,10 +47,11 @@ export const DEFAULTS = {
   clampSign: 0,          // 1 counter-clockwise, -1 clockwise, 0 drawn at random
   holdMs: 500, feedbackMs: 50, tooSlowMs: 300, tooSlowShowMs: 1500, abortShowMs: 1500,
   noMoveMs: 5000, maxMoveMs: 4000, searchHintMs: 4000, lookHintMs: 1500, driftAfterMs: 6000,
-  fixWindow: 0.5,        // fixation window during a trial, as a fraction of the target distance
-  fixRule: 'toward',     // 'toward': only a shift of the gaze point towards the target stops a trial; 'any': a shift in any direction
+  fixWindow: 0.6,        // fixation window during a trial, as a fraction of the target distance
+  fixRule: 'any',        // 'any': a shift of the gaze point in any direction stops a trial; 'toward': only a shift towards the target
+  sustainMs: 100,        // how long the gaze point has to stay out of the window
   enforce: true,         // false: fixation is measured and stored but never stops a trial
-  medianN: 7, maxAgeMs: 350, minSamples: 3, confirmMs: 120, postMs: 150, closeMs: 650,
+  medianN: 7, maxAgeMs: 350, minSamples: 3, confirmMs: 120, postMs: 150, closeMs: 750,
   blinkThreshold: 0.5, minWeight: 0.2, blinkPadMs: 150, lostMs: 600, closedMs: 1500, minHold: 4,
   holdWindow: 0.5, holdMaxSpread: 0.25, // the hold: the gaze point rests this close to the zero, and scatters this little (fractions of the target distance)
   // the space bar check: the gaze point of the last second is this close to the middle and scatters this little; failsBeforeRecal failures in a row ask for the dots again
@@ -411,7 +413,7 @@ export class ReachCore {
     }
     tr.tTarget = at; tr.searchMs = at - tr.tStart;
     tr.base = resting ? { x: f.x, y: f.y, n: f.n, spread: f.spread } : null;
-    tr.off = { ...this.off }; tr.cand = null; tr.evalT = -Infinity; tr.maxDev = 0; tr.maxToward = 0;
+    tr.off = { ...this.off }; tr.cand = null; tr.outAt = null; tr.evalT = -Infinity; tr.maxDev = 0; tr.maxToward = 0;
     if (resting) {
       // The tracker's zero creeps as the head settles: follow it slowly, and ask for a fresh look when it has gone far.
       this.off.x += cfg.driftRate * (f.x - this.off.x); this.off.y += cfg.driftRate * (f.y - this.off.y);
@@ -431,31 +433,31 @@ export class ReachCore {
       if (this.fix.newestT < tr.cand.t + cfg.confirmMs && at < tr.cand.at + cfg.confirmMs + 300) return;
       const m = this.fix.medianAt(tr.cand.t);
       const dev = m ? this._score(tr, m) : 0;
-      if (m && dev > this.win) { tr.breakAt = Math.round(tr.cand.t - tr.tTarget); tr.breakPx = r1(dev); if (cfg.enforce) { this._abort('fix_away', at, tr); return; } tr.unwatched = true; tr.cand = null; return; }
-      tr.cand = null;
+      if (m && dev > this.win) { tr.breakAt = Math.round(tr.cand.from - tr.tTarget); tr.breakPx = r1(dev); if (cfg.enforce) { this._abort('fix_away', at, tr); return; } tr.unwatched = true; tr.cand = null; return; }
+      tr.cand = null; tr.outAt = null;
     }
     for (const b of this.fix.buf) {
-      if (!b.ok || b.t <= tr.evalT || b.t < tr.tTarget || b.t > tMax) continue;
+      if (!b.ok || b.t <= tr.evalT || b.t < tr.tTarget || b.t > tMax + cfg.sustainMs) continue;
       tr.evalT = b.t;
       const m = this.fix.medianAt(b.t);
       if (!m) continue;
-      const far = Math.hypot(m.x - tr.base.x, m.y - tr.base.y);
-      if (far > tr.maxDev) tr.maxDev = far;
       const dev = this._score(tr, m);
-      if (dev > tr.maxToward) tr.maxToward = dev;
-      if (dev > this.win) { tr.cand = { t: b.t, at }; break; }
+      if (b.t <= tMax) {
+        tr.maxDev = Math.max(tr.maxDev, Math.hypot(m.x - tr.base.x, m.y - tr.base.y));
+        tr.maxToward = Math.max(tr.maxToward, this._toward(tr, m));
+      }
+      if (dev <= this.win) { tr.outAt = null; continue; }
+      if (tr.outAt === null) { if (b.t > tMax) continue; tr.outAt = b.t; }
+      if (b.t - tr.outAt >= cfg.sustainMs) { tr.cand = { t: b.t, at, from: tr.outAt }; break; }
     }
   }
 
-  // How far the gaze point has gone from where it rested: towards the target (the default), or in any direction.
-  // On the first real run the three trials stopped by mistake were jumps of 200 to 550 px of the tracker's
-  // point away from the target (one just after a blink, while the hand moved); what matters for the task is
-  // a look towards the target, which brings it into view.
-  _score(tr, m) {
-    const dx = m.x - tr.base.x; const dy = m.y - tr.base.y;
-    if (this.cfg.fixRule === 'any') return Math.hypot(dx, dy);
+  // How far the gaze point has gone from where it rested: in any direction, or towards the target.
+  _score(tr, m) { return this.cfg.fixRule === 'any' ? Math.hypot(m.x - tr.base.x, m.y - tr.base.y) : this._toward(tr, m); }
+
+  _toward(tr, m) {
     const a = tr.plan.target * Math.PI / 180;
-    return dx * Math.cos(a) - dy * Math.sin(a);
+    return (m.x - tr.base.x) * Math.cos(a) - (m.y - tr.base.y) * Math.sin(a);
   }
 
   _lost(at) {
@@ -479,7 +481,7 @@ export class ReachCore {
     this._watch(tr, at);
     if (tr.outcome) { if (this.closing === c) this.closing = null; return; }
     if (tr.cand && at < c.until + 600) return;
-    if (this.fix.newestT <= tr.tEnd + this.cfg.postMs && at < c.until) return;
+    if (this.fix.newestT <= tr.tEnd + this.cfg.postMs + (tr.outAt ? this.cfg.sustainMs : 0) && at < c.until) return;
     this.closing = null;
     this._store(tr, 'ok');
     this.done++; this.consecAborts = 0;
@@ -588,7 +590,7 @@ export class ReachCore {
       notes: [
         'Angles in degrees, counter-clockwise from right (OnPoint). handRel is the hand angle minus the target angle where the hand crossed the target distance. clamp is the angle of the cursor path minus the target angle.',
         'outcome ok is a completed reach. fix_away, fix_lost, eyes_closed, no_move and no_reach stopped the trial, and it was given again later in the same cycle (attemptOfTrial counts).',
-        'fix.base is where the gaze point rested during the hold (px from the middle of the screen, x right, y down). The trial was stopped when the median of the last gaze points (config.medianN of them) moved further than fix.windowPx from it towards the target (config.fixRule toward; any: in any direction), up to config.postMs after the reach. maxDevPx is the largest distance in any direction, maxTowardPx the largest towards the target.',
+        'fix.base is where the gaze point rested during the hold (px from the middle of the screen, x right, y down). The trial was stopped when the median of the last gaze points (config.medianN of them) stayed further than fix.windowPx from it for config.sustainMs, in any direction (config.fixRule any; toward: only towards the target), up to config.postMs after the reach. fix.breakAtMs is when it left. maxDevPx is the largest distance in any direction, maxTowardPx the largest towards the target.',
         'gaze rows: ms from target onset, x, y in px from the middle of the screen, trusted (0 during blinks, within config.blinkPadMs of one, and when no face was found), eyelid closure (Fovea tracker; null with saccade.js), frame weight (saccade.js; a blink is a weight under config.minWeight). hand rows: ms from target onset, x, y in px from the middle.',
       ],
       seed: this.seed, config: { ...cfg, colors }, geometry: this.g, clampSign: this.cfg.clampSign,

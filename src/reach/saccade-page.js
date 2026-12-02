@@ -5,7 +5,7 @@
 // its ridge fit with the default settings. Nothing of Fovea's own tracker runs on this page. Every camera frame's
 // gaze point, the model's weight for that frame (low during a blink) and whether a face was found go to the task.
 // The participant's data leaves the computer only as the two downloads at the end.
-import { createReach } from './task.js?v=8d8707ce48';
+import { createReach } from './task.js?v=5e909301d9';
 
 const SAC = window.Saccade;
 const VERSION = '1.0.0';
@@ -28,7 +28,7 @@ function reachConfig() {
   const fw = Number(q.get('window'));
   if (fw >= 0.2 && fw <= 1) c.fixWindow = fw;
   if (q.get('nofix')) c.enforce = false;
-  if (q.get('fixrule') === 'any') c.fixRule = 'any';
+  if (q.get('fixrule') === 'toward') c.fixRule = 'toward';
   return c;
 }
 const config = reachConfig();
@@ -126,6 +126,7 @@ function checkCamera() {
   const v = tracker.video; v.muted = true; v.playsInline = true;
   const face = el('p', '');
   const go = button('Continue', () => { clearInterval(timer); fullScreen(); holder.appendChild(v); calibrate('first').then(startTask); });
+  go.disabled = true;
   page(el('p', 'Check the picture: your whole face should be in it, with light on your face and not behind you. Sit at a comfortable distance. From now on keep your head still.'), v, face, go);
   const timer = setInterval(() => {
     const seen = performance.now() - lastFaceAt < 600;
@@ -254,7 +255,9 @@ function finish() {
     grid: 'defaultGrid13', settleMs: SETTLE_MS, captureMs: CAPTURE_MS, calibrations, frameStats, screenChanges, videoRestarts: restarts,
     note: 'Gaze points are saccade.js gaze (fractions of the window at calibration) times the window size at calibration, moved by how far the page area has moved on the screen since then, in px of the window at the time. Each gaze row ends with the frame weight; a weight under config.minWeight counts as a blink.',
   };
-  try { tracker.dispose(); } catch { /* already stopped */ }
+  // The last frame is still in the eye model: it is let finish before the model is released.
+  try { tracker.stop(); } catch { /* already stopped */ }
+  setTimeout(() => { try { tracker.dispose(); } catch { /* already stopped */ } }, 1500);
   const s = res.json.summary; const stopped = s.attempts - s.completed;
   const name = `reach-${res.json.id ? `${String(res.json.id).replace(/[^A-Za-z0-9_-]/g, '')}-` : ''}${new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')}`;
   const links = el('p');

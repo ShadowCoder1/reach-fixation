@@ -6,7 +6,7 @@ Open: https://shadowcoder1.github.io/reach-fixation/
 
 Short version (40 reaches): https://shadowcoder1.github.io/reach-fixation/?demo=1
 
-Options in the address: `cycles=3,20,3` (baseline, clamp, no feedback; 8 reaches per cycle), `clamp=15` or `clamp=-15` (degrees, counter-clockwise positive; random when left out), `window=0.5` (how far the gaze may move towards the target during a reach, as a fraction of the target distance; the default), `fixrule=any` (a gaze shift in any direction stops a trial; by default only a shift towards the target does), `nofix=1` (fixation measured but never enforced), `showgaze=1` (a small grey dot where the tracker puts the eyes; for setting up only, people follow the dot), `id=...` (participant id written into the data).
+Options in the address: `cycles=3,20,3` (baseline, clamp, no feedback; 8 reaches per cycle), `clamp=15` or `clamp=-15` (degrees, counter-clockwise positive; random when left out), `window=0.6` (how far the gaze may move from the middle during a reach, as a fraction of the target distance; the default), `fixrule=toward` (only a gaze shift towards the target stops a trial; by default a shift in any direction does), `nofix=1` (fixation measured but never enforced), `showgaze=1` (a small grey dot where the tracker puts the eyes; for setting up only, people follow the dot), `id=...` (participant id written into the data).
 
 Escape pauses the task; the pause screen has a button to end it early and keep the data.
 
