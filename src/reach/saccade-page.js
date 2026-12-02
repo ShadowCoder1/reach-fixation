@@ -5,7 +5,7 @@
 // its ridge fit with the default settings. Nothing of Fovea's own tracker runs on this page. Every camera frame's
 // gaze point, the model's weight for that frame (low during a blink) and whether a face was found go to the task.
 // The participant's data leaves the computer only as the two downloads at the end.
-import { createReach } from './task.js?v=73a053f14d';
+import { createReach } from './task.js?v=8d8707ce48';
 
 const SAC = window.Saccade;
 const VERSION = '1.0.0';
@@ -35,7 +35,10 @@ const config = reachConfig();
 const nReaches = (config.blocks || [{ cycles: 3 }, { cycles: 20 }, { cycles: 3 }]).reduce((sum, b) => sum + b.cycles * 8, 0);
 
 let tracker = null; let initInfo = null; let reach = null; let feeding = false; let calGeom = null; let busy = false; let done = false;
-let lastFaceAt = -Infinity; let lastResizeAt = -Infinity;
+let lastFaceAt = -Infinity; let lastResizeAt = -Infinity; let lastFrameAt = -Infinity; let restarts = 0;
+// The frames during the dots: how many arrive a second and saccade.js's quality score of an open eye for this
+// person, camera and light. The task's blink limit and its frame counts are set from them.
+let calFrames = null; let frameStats = null;
 const calibrations = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -109,7 +112,9 @@ async function start(e) {
 }
 
 function onFrame(f) {
+  lastFrameAt = performance.now();
   if (f.faceFound) lastFaceAt = performance.now();
+  if (calFrames) { calFrames.n++; if (f.faceFound && typeof f.weight === 'number') calFrames.w.push(f.weight); }
   if (!feeding || !reach || !calGeom) return;
   const g = geom();
   const x = f.gaze ? f.gaze.x * calGeom.w + calGeom.left - g.left : null;
@@ -157,6 +162,7 @@ async function calibrate(kind) {
     await fullScreen(); await settle();
     const g0 = geom();
     tracker.clearCalibration();
+    calFrames = { n: 0, w: [], t0: performance.now() };
     let points = []; let fit = null; let error = null;
     try {
       points = await SAC.runCalibration(tracker, SAC.defaultGrid13(), { settleMs: SETTLE_MS, captureMs: CAPTURE_MS }, { showTarget });
@@ -164,11 +170,26 @@ async function calibrate(kind) {
     } catch (err) { error = String(err && err.message ? err.message : err); }
     showTarget(null);
     const g1 = geom(); const changed = !sameGeom(g0, g1);
+    const cf = calFrames; calFrames = null;
     calibrations.push({ kind, at: new Date().toISOString(), t: Math.round(performance.now()), viewport: [g1.w, g1.h], pageOnScreen: [g1.left, g1.top], fullScreen: !!document.fullscreenElement, devicePixelRatio: g1.dpr, windowChanged: changed, points: points.length, fit, error });
-    if (!error && fit && points.length >= 9 && !changed) { calGeom = g1; break; }
+    if (!error && fit && points.length >= 9 && !changed) { calGeom = g1; setFrameStats(cf); break; }
     note = changed ? 'The window changed while the dots were shown, so they have to be shown again. ' : error ? `The camera stopped (${error}). ` : 'Your face was not found at enough of the dots. Make sure your whole face is in view of the camera. ';
   }
   cal.hidden = true; busy = false;
+}
+
+// A blink: a quality score under half of this person's usual one during the dots (at most 0.2, the figure for an
+// open eye in good light being about 0.4). The space bar check and the hold want 4 points in a second at 20 or
+// more frames a second, fewer on a slower computer.
+function setFrameStats(cf) {
+  const w = [...cf.w].sort((a, b) => a - b);
+  const median = w.length ? w[w.length >> 1] : null;
+  const rate = cf.n / Math.max(0.001, (performance.now() - cf.t0) / 1000);
+  frameStats = { framesPerSecond: Math.round(rate * 10) / 10, medianWeight: median === null ? null : Math.round(median * 1000) / 1000 };
+  config.minWeight = median === null ? 0.2 : Math.min(0.2, 0.5 * median);
+  config.minHold = rate >= 20 ? 4 : rate >= 10 ? 3 : 2;
+  config.minSamples = rate >= 15 ? 3 : 2;
+  frameStats.minWeight = Math.round(config.minWeight * 1000) / 1000; frameStats.minHold = config.minHold; frameStats.minSamples = config.minSamples;
 }
 
 // ---- the task
@@ -182,6 +203,12 @@ function startTask() {
     onEnd: () => { finish(); },
   });
   reach.open(); feeding = true;
+  // No camera frames for 2 s (the video was paused by the browser): it is started again.
+  setInterval(() => {
+    if (!feeding || done || performance.now() - lastFrameAt < 2000) return;
+    restarts++; lastFrameAt = performance.now();
+    try { const p = tracker.video.play(); if (p && p.catch) p.catch(() => {}); } catch { /* not playable */ }
+  }, 1000);
   window.addEventListener('beforeunload', (e) => { if (!done && reach && reach.hasData()) { e.preventDefault(); e.returnValue = ''; } });
   // Paused (Escape): the mouse shows, with a button to end the task here and keep what was done.
   setInterval(() => {
@@ -224,7 +251,7 @@ function finish() {
   res.json.tracker = {
     name: 'saccade.js', package: '@saccadejs/core', version: VERSION, executionProvider: initInfo ? initInfo.ep : null,
     video: initInfo ? [initInfo.videoWidth, initInfo.videoHeight] : null, model: tracker ? tracker.getModelIdentity() : null,
-    grid: 'defaultGrid13', settleMs: SETTLE_MS, captureMs: CAPTURE_MS, calibrations, screenChanges,
+    grid: 'defaultGrid13', settleMs: SETTLE_MS, captureMs: CAPTURE_MS, calibrations, frameStats, screenChanges, videoRestarts: restarts,
     note: 'Gaze points are saccade.js gaze (fractions of the window at calibration) times the window size at calibration, moved by how far the page area has moved on the screen since then, in px of the window at the time. Each gaze row ends with the frame weight; a weight under config.minWeight counts as a blink.',
   };
   try { tracker.dispose(); } catch { /* already stopped */ }
@@ -242,6 +269,6 @@ function finish() {
 }
 
 // For tests and for looking in from the console: the task's state and the calibrations so far.
-window.reachTask = { state: () => (reach ? reach.state() : null), calibrations, tracker: () => tracker, geometry: () => ({ now: geom(), cal: calGeom }) };
+window.reachTask = { state: () => (reach ? reach.state() : null), calibrations, tracker: () => tracker, geometry: () => ({ now: geom(), cal: calGeom }), frameStats: () => frameStats };
 
 intro();

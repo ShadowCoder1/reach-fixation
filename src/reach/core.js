@@ -111,7 +111,7 @@ export class Fixation {
     }
     const ok = seen && !blinking && Number.isFinite(s.x) && Number.isFinite(s.y) && s.at - this.lastBlinkAt > o.blinkPadMs;
     if (ok) this.lastValidAt = s.at;
-    this.buf.push({ t: s.t, at: s.at, x: ok ? s.x : (Number.isFinite(s.x) ? s.x : null), y: ok ? s.y : (Number.isFinite(s.y) ? s.y : null), ok, blink: typeof s.blink === 'number' ? s.blink : null, weight: typeof s.weight === 'number' ? s.weight : null });
+    this.buf.push({ t: s.t, at: s.at, x: ok ? s.x : (Number.isFinite(s.x) ? s.x : null), y: ok ? s.y : (Number.isFinite(s.y) ? s.y : null), ok, face: seen, blink: typeof s.blink === 'number' ? s.blink : null, weight: typeof s.weight === 'number' ? s.weight : null });
     if (s.t > this.newestT) this.newestT = s.t;
     while (this.buf.length && s.at - this.buf[0].at > 9000) this.buf.shift();
   }
@@ -128,10 +128,20 @@ export class Fixation {
     if (xs.length < o.minSamples) return null;
     return { x: median(xs), y: median(ys), n: xs.length };
   }
+  // How many answers arrived in the last ms, and how many of them found a face.
+  count(at, ms) {
+    let frames = 0; let face = 0;
+    for (let i = this.buf.length - 1; i >= 0 && at - this.buf[i].at <= ms; i--) { frames++; if (this.buf[i].face) face++; }
+    return { frames, face };
+  }
   // The trusted points whose answers arrived in the last ms: where they sit and how far they scatter.
-  over(at, ms) {
+  // any: every point with a face and a gaze point, trusted or not.
+  over(at, ms, any = false) {
     const xs = []; const ys = [];
-    for (let i = this.buf.length - 1; i >= 0 && at - this.buf[i].at <= ms; i--) if (this.buf[i].ok) { xs.push(this.buf[i].x); ys.push(this.buf[i].y); }
+    for (let i = this.buf.length - 1; i >= 0 && at - this.buf[i].at <= ms; i--) {
+      const b = this.buf[i];
+      if (b.ok || (any && b.face && b.x !== null && b.y !== null)) { xs.push(b.x); ys.push(b.y); }
+    }
     if (!xs.length) return { n: 0, x: null, y: null, spread: null };
     const x = median(xs); const y = median(ys);
     return { n: xs.length, x, y, spread: median(xs.map((v, i) => Math.hypot(v - x, ys[i] - y))) };
@@ -147,6 +157,8 @@ const WORDS = {
 };
 const LOOK = 'Look at the middle circle and press the space bar.';
 const CHECK_NOTES = {
+  nopictures: 'No pictures are coming from the camera. Make sure no other program is using the camera, then press the space bar again.',
+  noface: 'Your face is not in view of the camera. Sit facing the screen with your whole face in view, then press the space bar again.',
   unseen: 'Your eyes were not seen clearly. Face the screen, keep your eyes open, and press the space bar again.',
   unsteady: 'The eye tracking was unsteady. Keep your head still, look at the middle circle and press the space bar again.',
   away: 'Your eyes were not found on the middle circle. Look at it and press the space bar again.',
@@ -311,9 +323,10 @@ export class ReachCore {
     const f = this.fix.over(at, cfg.driftMeasureMs - 100);
     // Off the middle by more than driftMaxOffset: measured from the middle, or from a zero taken after failed tries.
     const ref = this.forcedZero || { x: 0, y: 0 };
-    const why = f.n < cfg.minHold ? 'unseen' : f.spread > cfg.driftMaxSpread * g.dist ? 'unsteady' : Math.hypot(f.x - ref.x, f.y - ref.y) > cfg.driftMaxOffset * g.dist ? 'away' : null;
+    const c = this.fix.count(at, cfg.driftMeasureMs - 100);
+    const why = f.n < cfg.minHold ? (c.frames < 2 ? 'nopictures' : c.face < cfg.minHold ? 'noface' : 'unseen') : f.spread > cfg.driftMaxSpread * g.dist ? 'unsteady' : Math.hypot(f.x - ref.x, f.y - ref.y) > cfg.driftMaxOffset * g.dist ? 'away' : null;
     const ok = !why;
-    this.events.push({ t: Math.round(at - this.t0), type: 'drift_check', ok, why, n: f.n, x: f.x === null ? null : r1(f.x), y: f.y === null ? null : r1(f.y), spread: f.spread === null ? null : r1(f.spread) });
+    this.events.push({ t: Math.round(at - this.t0), type: 'drift_check', ok, why, n: f.n, frames: c.frames, face: c.face, x: f.x === null ? null : r1(f.x), y: f.y === null ? null : r1(f.y), spread: f.spread === null ? null : r1(f.spread) });
     if (!ok) {
       this.driftFails++;
       if (this.driftFails >= cfg.failsBeforeRecal && this.recals < cfg.maxRecalibrations) { this.driftFails = 0; this._screen('recal', at); return; }
@@ -323,7 +336,13 @@ export class ReachCore {
         // task ends, or with giveUp off the participant is asked again.
         this.driftFails = 0;
         if (f.n >= cfg.minHold && (f.spread <= cfg.driftMaxSpread * g.dist || !cfg.giveUp)) { this.events.push({ t: Math.round(at - this.t0), type: 'drift_check_forced' }); this.off = { x: f.x, y: f.y }; this.offRef = { x: f.x, y: f.y }; this.forcedZero = { x: f.x, y: f.y }; }
-        else if (!cfg.giveUp) { this.phase = 'screen'; this.screen = { ...s, note: CHECK_NOTES[why] }; return; }
+        else if (!cfg.giveUp) {
+          // The face is there but its points were not trusted (taken for blinks): the points are used as they are.
+          const a = this.fix.over(at, cfg.driftMeasureMs - 100, true);
+          if (a.n < cfg.minHold) { this.phase = 'screen'; this.screen = { ...s, note: CHECK_NOTES[why] }; return; }
+          this.events.push({ t: Math.round(at - this.t0), type: 'drift_check_forced', untrusted: true, n: a.n });
+          this.off = { x: a.x, y: a.y }; this.offRef = { x: a.x, y: a.y }; this.forcedZero = { x: a.x, y: a.y };
+        }
         else { this.failed = true; this.events.push({ t: Math.round(at - this.t0), type: 'tracking_failed' }); this._screen('failed', at); return; }
       } else { this.phase = 'screen'; this.screen = { ...s, note: CHECK_NOTES[why] }; return; }
     } else { this.driftFails = 0; this.off = { x: f.x, y: f.y }; this.offRef = { x: f.x, y: f.y }; }
