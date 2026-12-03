@@ -37,6 +37,12 @@
 // of the eight directions. The space bar check lets the gaze point be a little off the
 // middle (0.6 of that distance), as a webcam tracker is; from then on the
 // task measures from where the gaze point landed, not from the middle itself.
+// Blind field (for cortically blind participants): with config.field (RH, LH: right or left hemianopia; RUQ, LUQ,
+// RLQ, LLQ: a quadrantanopia) the targets are half in the blind field and half at their mirror places across the
+// vertical meridian, none on the meridians (22.5 degrees of polar angle away at least) unless config.meridian adds
+// them, and a beep says when a target has appeared. With config.view (px per cm, viewing distance) and eccDeg the
+// target distance, the sizes and the fixation window are set in degrees of visual angle.
+// Rest breaks come every breakEveryMs, and every recalEveryMs a break has the dots again (drift).
 // Before the reaches there are two practice parts, with the gaze point shown: the
 // participant looks at each of the eight targets (a check that the tracker sees it),
 // and then keeps the eyes on the middle while they appear.
@@ -64,13 +70,16 @@ export const DEFAULTS = {
   driftRate: 0.15, driftCap: 0.5, driftMeasureMs: 1000, driftMaxOffset: 0.6, driftMaxSpread: 0.3, failsBeforeRecal: 3,
   // practice: a target counts as looked at once the gaze point is nearest to it of the eight and over half way out for
   // lookDwellMs (given up after lookMaxMs); then it stays green for foundMs. lookNeed: how many of the eight pass the check.
-  lookDwellMs: 300, lookMaxMs: 4000, foundMs: 500, lookNeed: 6,
+  lookDwellMs: 300, lookMaxMs: 4000, foundMs: 500, lookNeed: 0.75, lookGlideMs: 0,
   // then each target is shown for stayMs with the eyes to stay on the middle, stayTries times at most, stayGapMs after it
   stayMs: 1500, stayGapMs: 800, stayTries: 3,
   // maxRecalibrations: how often the task may ask for the dots again (0: never; the zero is then taken from the
   // space bar check after failsBeforeRecal tries). giveUp: with no dots left, eyes not seen at the space bar check
   // end the task (true) or the participant is asked again (false).
   abortsBeforeReminder: 4, maxAttempts: 8, maxRecalibrations: 4, giveUp: true,
+  // blind field and degrees (see the top): field null | 'RH' | 'LH' | 'RUQ' | 'LUQ' | 'RLQ' | 'LLQ'; fields: target angle -> 'blind' | 'seen' | 'meridian'
+  field: null, fields: null, meridian: false, sparingDeg: 0, view: null, eccDeg: null, sizeDeg: 2, windowDeg: 3, goBeep: false,
+  breakEveryMs: 5 * 60000, recalEveryMs: 10 * 60000, // a rest break after this long; the dots again at a break after this long (0: never)
   colors: { background: '#000000', start: '#ffffff', target: '#0000ff', cursor: '#ffffff', text: '#ffffff', warn: '#ff0000', gaze: '#ffcc00', found: '#00c000' },
 };
 
@@ -82,10 +91,50 @@ export function mulberry32(seed) {
 // unit is OnPoint's target distance, a quarter of the screen height: the gaze limits are fractions of it. The game
 // is drawn larger: circles and cursor twice, the target distance as far as fits (1.8 times), and the cursor moves
 // gain times as far as the mouse, so the hand's own reach keeps its size and its time.
-export function geometry(W, H) {
-  const unit = Math.min(W, H) / 4; const dist = 1.8 * unit;
-  const r = Math.round(unit * 9 / 80);
-  return { W, H, cx: W / 2, cy: H / 2, unit, dist, gain: dist / unit, startR: r, targetR: r, cursorR: Math.round(unit * 5.25 / 80), font: Math.round(H / 25) };
+// In degrees (cfg.view and cfg.eccDeg): the target distance, the target and ring size and the fixation window are
+// set in degrees of visual angle at the middle of the screen (unit is then the window over fixWindow, so every gaze
+// limit keeps its proportion to the window); the hand's reach stays OnPoint's. fits: every target is on the screen.
+export function geometry(W, H, cfg = {}) {
+  const hand = Math.min(W, H) / 4; const v = cfg.view;
+  const base = { W, H, cx: W / 2, cy: H / 2, font: Math.round(H / 25) };
+  let g;
+  if (v && v.pxPerCm > 0 && v.distCm > 0 && cfg.eccDeg > 0) {
+    const px = (deg) => v.distCm * Math.tan(deg * Math.PI / 180) * v.pxPerCm;
+    const dist = px(cfg.eccDeg); const r = Math.max(6, Math.round(px((cfg.sizeDeg || 2) / 2)));
+    g = { ...base, unit: px(cfg.windowDeg || 3) / (cfg.fixWindow || 0.6), dist, gain: dist / hand, startR: r, targetR: r, cursorR: Math.max(4, Math.round(r * 5.25 / 9)), pxPerDeg: px(1), degrees: true };
+  } else {
+    const unit = hand; const dist = 1.8 * unit; const r = Math.round(unit * 9 / 80);
+    g = { ...base, unit, dist, gain: dist / unit, startR: r, targetR: r, cursorR: Math.round(unit * 5.25 / 80), degrees: false };
+  }
+  g.maxDist = maxDistance(g, cfg.targets || DEFAULTS.targets); g.fits = g.dist <= g.maxDist;
+  return g;
+}
+
+// The largest target distance at which every target is on the screen with 8 px to spare.
+export function maxDistance(g, angles) {
+  let m = Infinity;
+  for (const a of angles) {
+    const c = Math.abs(Math.cos(a * Math.PI / 180)); const s = Math.abs(Math.sin(a * Math.PI / 180));
+    if (c > 1e-9) m = Math.min(m, (g.W / 2 - g.targetR - 8) / c);
+    if (s > 1e-9) m = Math.min(m, (g.H / 2 - g.targetR - 8) / s);
+  }
+  return m;
+}
+
+// The targets for a blind field: half in it, half at the mirror places in the seen field (across the vertical
+// meridian), 22.5 degrees of polar angle from every meridian; meridian: also the vertical meridian (border) targets.
+export function targetSet(field, meridian = false) {
+  if (!field) return { targets: [...DEFAULTS.targets], fields: null };
+  if (!['RH', 'LH', 'RUQ', 'LUQ', 'RLQ', 'LLQ'].includes(field)) throw new Error(`unknown field ${field}`);
+  const norm = (a) => ((a % 360) + 360) % 360;
+  const hemi = field.length === 2; const upper = field[1] === 'U';
+  let blind = hemi ? [22.5, 67.5, -22.5, -67.5] : upper ? [22.5, 45, 67.5] : [-22.5, -45, -67.5];
+  if (field[0] === 'L') blind = blind.map((a) => 180 - a);
+  blind = blind.map(norm);
+  const fields = {};
+  for (const a of blind) { fields[a] = 'blind'; fields[norm(180 - a)] = 'seen'; }
+  if (meridian) for (const a of hemi ? [90, 270] : [upper ? 90 : 270]) fields[a] = 'meridian';
+  return { targets: Object.keys(fields).map(Number).sort((a, b) => a - b), fields };
 }
 
 export function buildTrials(cfg, rnd) {
@@ -94,7 +143,7 @@ export function buildTrials(cfg, rnd) {
     for (let c = 0; c < b.cycles; c++) {
       const order = [...cfg.targets];
       for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
-      for (const a of order) list.push({ block: bi, blockName: b.name, cycle, target: a, feedback: b.feedback, clamp: b.feedback === 'clamp' ? (b.clampDeg ?? cfg.clampDeg) * cfg.clampSign : 0 });
+      for (const a of order) list.push({ block: bi, blockName: b.name, cycle, target: a, field: cfg.fields ? (cfg.fields[a] ?? null) : null, feedback: b.feedback, clamp: b.feedback === 'clamp' ? (b.clampDeg ?? cfg.clampDeg) * cfg.clampSign : 0 });
       cycle++;
     }
   });
@@ -164,18 +213,19 @@ export class Fixation {
 
 const WORDS = {
   fix_away: 'Keep your eyes on the middle circle',
-  fix_lost: 'Your eyes could not be seen. Face the screen',
+  fix_lost: 'The camera could not see your eyes. Face the screen',
   eyes_closed: 'Keep your eyes open',
-  no_move: 'Move as soon as the target appears',
-  no_reach: 'Move all the way through the target',
+  no_move: 'Start moving as soon as the target appears',
+  no_move_beep: 'Start moving as soon as you hear the beep',
+  no_reach: 'Move all the way out, past the target',
 };
 const LOOK = 'Look at the middle circle and press the space bar.';
 const CHECK_NOTES = {
-  nopictures: 'No pictures are coming from the camera. Make sure no other program is using the camera, then press the space bar again.',
-  noface: 'Your face is not in view of the camera. Sit facing the screen with your whole face in view, then press the space bar again.',
-  unseen: 'Your eyes were not seen clearly. Face the screen, keep your eyes open, and press the space bar again.',
-  unsteady: 'The eye tracking was unsteady. Keep your head still, look at the middle circle and press the space bar again.',
-  away: 'Your eyes were not found on the middle circle. Look at it and press the space bar again.',
+  nopictures: 'The camera has stopped. Close any other program that uses the camera, then press the space bar again.',
+  noface: 'The camera cannot see your face. Sit facing the screen, then press the space bar again.',
+  unseen: 'The camera could not see your eyes well. Face the screen, keep your eyes open, and press the space bar again.',
+  unsteady: 'Keep your head still, look at the middle circle, and press the space bar again.',
+  away: 'Your eyes did not seem to be on the middle circle. Look at it and press the space bar again.',
 };
 
 export class ReachCore {
@@ -184,7 +234,7 @@ export class ReachCore {
     this.seed = seed === null ? (Math.random() * 2 ** 31) | 0 : seed;
     this.rnd = mulberry32(this.seed);
     if (this.cfg.clampSign !== 1 && this.cfg.clampSign !== -1) this.cfg.clampSign = this.rnd() < 0.5 ? 1 : -1;
-    this.g = geometry(width, height);
+    this.g = geometry(width, height, this.cfg);
     this.win = this.cfg.fixWindow * this.g.unit;
     this.fix = new Fixation(this.cfg);
     this.queue = buildTrials(this.cfg, this.rnd).map((t, i) => ({ ...t, index: i, attempts: 0 }));
@@ -196,6 +246,7 @@ export class ReachCore {
     this.t0 = now; this.done = 0; this.attempt = 0;
     this.consecAborts = 0; this.driftFails = 0; this.recals = 0; this.wantDrift = false; this.forcedZero = null;
     this.check = null; this.lookRuns = []; this.stayRun = null; this.prac = null;
+    this.breakAt = now; this.calAt = now; this.restRecal = false; this.recalWhy = null;
     this._screen('welcome', now);
   }
 
@@ -203,7 +254,7 @@ export class ReachCore {
   resize(width, height, at = 0) {
     if (this.g && this.g.W === width && this.g.H === height) return;
     const old = this.g;
-    this.g = geometry(width, height); this.win = this.cfg.fixWindow * this.g.unit;
+    this.g = geometry(width, height, this.cfg); this.win = this.cfg.fixWindow * this.g.unit;
     if (old) {
       this.hand.x += this.g.cx - old.cx; this.hand.y += this.g.cy - old.cy;
       this.events.push({ t: Math.round(at - this.t0), type: 'resize', width, height });
@@ -219,6 +270,8 @@ export class ReachCore {
     if (k === 'c' && this.cfg.maxRecalibrations > 0 && s.kind !== 'done' && s.kind !== 'failed' && s.kind !== 'paused') { this._askRecalibration(at, 'key'); return; }
     if (k !== ' ') return;
     if (s.kind === 'recal') { this._askRecalibration(at, 'screen'); return; }
+    if (s.kind === 'small' && !this.g.fits) return;
+    if (s.kind === 'rest' && this.restRecal) { if (!this.closing) this._askRecalibration(at, 'scheduled'); return; }
     if (s.kind === 'done' || s.kind === 'failed' || s.kind === 'paused') return;
     this.phase = 'measure'; this.measureAt = at;
   }
@@ -294,8 +347,8 @@ export class ReachCore {
   recalibrated(at) {
     this.fix.reset(); this.off = { x: 0, y: 0 }; this.offRef = { x: 0, y: 0 }; this.forcedZero = null; this.driftFails = 0; this.recals++;
     this.events.push({ t: Math.round(at - this.t0), type: 'recalibrated' });
-    this.request = null;
-    this._screen(!(this.check && this.check.passed) ? 'welcomeAgain' : this.stayRun ? 'drift' : 'stay', at);
+    this.request = null; this.calAt = at; this.breakAt = at; this.restRecal = false;
+    this._screen(!(this.check && this.check.passed) ? 'welcomeAgain' : !this.stayRun ? 'stay' : this.queue.length && this.queue[0].block !== this.block ? 'block' : 'drift', at);
   }
 
   takeSounds() { const s = this.sounds; this.sounds = []; return s; }
@@ -307,29 +360,42 @@ export class ReachCore {
     const b = this.queue.length ? this.cfg.blocks[this.queue[0].block] : null;
     const nBlocks = this.cfg.blocks.length;
     let lines = []; let prompt = LOOK;
+    const blindNote = this.cfg.goBeep ? ['A beep means a target has appeared. You may not see some targets: then move to where you think it is, or guess.'] : [];
     if (kind === 'welcome' || kind === 'welcomeAgain') {
-      lines = ['The camera follows your eyes during this task. First you can see that it works.', 'Blue targets will appear one after another. Look at each target. The yellow ring shows where you are looking, and the target turns green when your eyes reach it.'];
+      lines = ['First, a short practice for your eyes.', this.cfg.lookGlideMs ? 'A blue target will move out from the middle circle. Follow it with your eyes and keep looking at it.' : 'A blue target will appear. Look at it.', 'A yellow ring shows where the camera thinks you are looking. The target turns green when your eyes reach it.'];
     } else if (kind === 'stay') {
-      lines = ['Now do NOT look at the targets.', 'Keep your eyes on the middle circle the whole time, also when a target appears. The yellow ring shows where you are looking: keep it on the middle circle.'];
+      lines = ['Now do NOT look at the targets.', 'Keep your eyes on the middle circle, even when a target appears.' + (this.cfg.goBeep ? ' You will hear a beep each time. You may not see every target.' : ''), 'The yellow ring should stay on the middle circle.'];
     } else if (kind === 'block') {
       const head = `Part ${this.queue[0].block + 1} of ${nBlocks}`;
-      if (b.feedback === 'veridical') lines = [head, 'Move the white cursor into the middle circle and wait. A blue target will appear.', 'Move straight through the target, quickly.', 'Keep your eyes on the middle circle the whole time. If your eyes move away, the trial stops and is repeated.', 'The yellow ring is no longer shown, but your eyes are still followed.'];
-      else if (b.feedback === 'clamp') lines = [head, 'From now on the white cursor does not follow your hand. It always moves off to one side.', 'Ignore it. Move your hand straight through the blue target, quickly.', 'Keep your eyes on the middle circle the whole time.'];
-      else lines = [head, 'From now on there is no cursor while you move.', 'Move your hand straight through the blue target, quickly.', 'Keep your eyes on the middle circle the whole time.'];
+      const eyes = 'Keep your eyes on the middle circle the whole time. If they move away, that try is done again later.';
+      // The first part says how a trial starts and that the eyes are still followed, whatever its feedback.
+      const first = this.done === 0; const now = first ? '' : 'From now on ';
+      const start = first ? ['Move the white dot into the middle circle and hold it there until a blue target appears.'] : [];
+      const ring = first ? ['The yellow ring is gone now, but the camera still follows your eyes.'] : [];
+      if (b.feedback === 'veridical') lines = [head, ...(first ? start : ['The white dot follows your hand again.']), ...blindNote, 'Move the mouse quickly, straight out through the target.', eyes, ...ring];
+      else if (b.feedback === 'clamp') lines = [head, ...start, `${now ? 'From now on the' : 'The'} white dot does not follow your hand. It always goes off to one side.`, 'Ignore the white dot. Move your hand quickly, straight out through the blue target.', ...blindNote, eyes, ...ring];
+      else lines = [head, ...start, `${now ? 'From now on the' : 'The'} white dot is hidden while you move.`, 'Move your hand quickly, straight out through the blue target.', ...blindNote, eyes, ...ring];
+      if (this.done > 0) lines.splice(1, 0, 'You can rest for a moment before you go on.');
+    } else if (kind === 'small') {
+      lines = ['The window is too small to show all the targets.']; prompt = 'Press the space bar to go back to full screen.';
+    } else if (kind === 'rest') {
+      lines = ['Time for a short rest. Rest your eyes and your hand.', this.restRecal ? 'Then the dots come once more, to keep the eye tracking accurate. Try to keep your head where it is.' : 'Try to keep your head where it is.'];
+      if (this.restRecal) prompt = 'Press the space bar when you are ready.';
     } else if (kind === 'drift') {
       lines = ['Keep your eyes on the middle circle while you move.'];
     } else if (kind === 'recal') {
-      lines = ['The eye tracking has to be set up again. It takes about 20 seconds: look at each dot until it moves.']; prompt = 'Press the space bar.';
+      lines = ['The eye tracking has to be set up again. It takes about half a minute: follow the dot with your eyes.']; prompt = 'Press the space bar.';
     } else if (kind === 'done') {
       lines = ['Finished. Thank you.']; prompt = null;
     } else if (kind === 'failed') {
-      lines = ['The eye tracking is not working well enough on this computer, so the task cannot go on.', 'Thank you.']; prompt = null;
+      lines = ['The eye tracking is not working well enough on this computer, so the task has to stop here.', 'Thank you.']; prompt = null;
     }
     this.phase = 'screen'; this.screen = { kind, lines, prompt, note };
     if (at !== undefined) this.events.push({ t: Math.round(at - this.t0), type: 'screen', kind });
   }
 
   _askRecalibration(at, why) {
+    this.recalWhy = why;
     this.events.push({ t: Math.round(at - this.t0), type: 'recalibration_asked', why });
     this.request = 'recalibrate';
     this.screen = { kind: 'recal', lines: ['One moment.'], prompt: null, note: null };
@@ -368,6 +434,7 @@ export class ReachCore {
     if (s.kind === 'welcome' || s.kind === 'welcomeAgain') { this._practice('look', at); return; }
     if (s.kind === 'stay') { this._practice('stay', at); return; }
     if (s.kind === 'block') this.block = this.queue[0].block;
+    if (s.kind === 'block' || s.kind === 'rest') this.breakAt = at;
     this._next(at);
   }
 
@@ -390,26 +457,36 @@ export class ReachCore {
     };
     if (p.sub === 'on') {
       const m = this._gazeNow(at); const k = m ? from(m) : null;
-      const there = k && k.moved > g.dist / 2 && Math.abs(k.dir) <= 180 / cfg.targets.length;
+      const there = k && k.moved > g.dist / 2 && Math.abs(k.dir) <= this._lookTolerance();
       if (!there) p.inAt = null; else if (p.inAt === null || p.inAt === undefined) p.inAt = at;
       if (there && at - p.inAt >= cfg.lookDwellMs) { p.sub = 'found'; p.foundAt = at; p.took = p.inAt - p.at; this.sounds.push('done'); return; }
       if (at - p.at < cfg.lookMaxMs) return;
     } else if (at - p.foundAt < cfg.foundMs) return;
     const f = this.fix.over(at, cfg.foundMs); const k = f.n ? from(f) : null; const seen = p.sub === 'found';
-    p.rows.push({ angle: a, seen, tookMs: seen ? Math.round(p.took) : null, n: f.n, dx: k ? r1(k.dx) : null, dy: k ? r1(k.dy) : null, movedPx: k ? r1(k.moved) : null, directionError: k ? r1(k.dir) : null, errorPx: k ? r1(k.error) : null });
+    p.rows.push({ angle: a, field: cfg.fields ? (cfg.fields[a] ?? null) : null, seen, tookMs: seen ? Math.round(p.took) : null, n: f.n, dx: k ? r1(k.dx) : null, dy: k ? r1(k.dy) : null, movedPx: k ? r1(k.moved) : null, directionError: k ? r1(k.dir) : null, errorPx: k ? r1(k.error) : null });
     p.i++; p.sub = 'on'; p.at = at; p.inAt = null;
     if (p.i < p.order.length) return;
     const seenN = p.rows.filter((r) => r.seen).length;
-    this.check = { t: Math.round(at - this.t0), targetDistancePx: r1(g.dist), zero: { x: r1(this.off.x), y: r1(this.off.y) }, rows: p.rows, seen: seenN, needed: cfg.lookNeed, passed: seenN >= cfg.lookNeed };
+    const need = Math.ceil(cfg.lookNeed * p.order.length);
+    this.check = { t: Math.round(at - this.t0), targetDistancePx: r1(g.dist), zero: { x: r1(this.off.x), y: r1(this.off.y) }, rows: p.rows, seen: seenN, needed: need, passed: seenN >= need };
     this.lookRuns.push(this.check); this.prac = null;
     this.events.push({ t: this.check.t, type: 'look_check', passed: this.check.passed, seen: seenN });
     if (!this.check.passed && this.recals < cfg.maxRecalibrations) this._screen('recal', at); else this._screen('stay', at);
+  }
+
+  // How far off a target's direction the gaze point may be and still count as on it: half the smallest gap between
+  // targets, and never less than 22.5 degrees (half the gap of eight).
+  _lookTolerance() {
+    const a = [...this.cfg.targets].sort((x, y) => x - y); let gap = 360;
+    for (let i = 0; i < a.length; i++) gap = Math.min(gap, ((a[(i + 1) % a.length] - a[i]) + 360) % 360 || 360);
+    return Math.max(22.5, gap / 2);
   }
 
   // The eyes stay on the middle while each target shows; the rule of the reaches decides. A look away is told, and
   // the target comes again.
   _stayTarget(at) {
     const p = this.prac; p.at = at; p.sub = 'on';
+    if (this.cfg.goBeep) this.sounds.push('go');
     p.tr = { plan: { target: p.order[p.i] }, tTarget: at, base: { ...this.off }, cand: null, outAt: null, evalT: -Infinity, maxDev: 0, maxToward: 0 };
   }
 
@@ -421,7 +498,7 @@ export class ReachCore {
     if (!broke && (p.sub !== 'gap' || at - tr.tEnd < cfg.stayGapMs || tr.cand)) return;
     const n = this.fix.buf.filter((b) => b.ok && b.t >= tr.tTarget && b.t <= (tr.tEnd ?? at)).length;
     const held = !broke && n >= cfg.minSamples;
-    p.rows.push({ angle: p.order[p.i], attempt: p.attempt, held, points: n, maxDevPx: r1(tr.maxDev), breakAtMs: broke ? Math.round(tr.cand.from - tr.tTarget) : null });
+    p.rows.push({ angle: p.order[p.i], field: cfg.fields ? (cfg.fields[p.order[p.i]] ?? null) : null, attempt: p.attempt, held, points: n, maxDevPx: r1(tr.maxDev), breakAtMs: broke ? Math.round(tr.cand.from - tr.tTarget) : null });
     if (!held) {
       this.sounds.push('abort'); this.message = { text: n >= cfg.minSamples ? WORDS.fix_away : WORDS.fix_lost, warn: true };
       if (p.attempt < cfg.stayTries) { p.attempt++; p.sub = 'told'; p.toldAt = at; return; }
@@ -446,7 +523,13 @@ export class ReachCore {
       if (this.closing) { this.phase = 'wait'; return; }
       this._screen('done', at); this.events.push({ t: Math.round(at - this.t0), type: 'done' }); return;
     }
-    if (this.queue[0].block !== this.block) { this._screen('block', at); return; }
+    if (!this.g.fits) { this._screen('small', at); return; } // the window was made smaller than the targets need
+    const newBlock = this.queue[0].block !== this.block;
+    const restDue = this.cfg.breakEveryMs > 0 && at - this.breakAt >= this.cfg.breakEveryMs;
+    const recalDue = this.cfg.recalEveryMs > 0 && at - this.calAt >= this.cfg.recalEveryMs;
+    if (recalDue && (newBlock || restDue)) { this.restRecal = true; this._screen('rest', at); return; }
+    if (newBlock) { this._screen('block', at); return; }
+    if (restDue) { this._screen('rest', at); return; }
     if (this.wantDrift) { this.wantDrift = false; this._screen('drift', at); return; }
     const g = this.g; const plan = this.queue.shift();
     plan.attempts++;
@@ -479,6 +562,7 @@ export class ReachCore {
       if (Math.hypot(this.off.x - this.offRef.x, this.off.y - this.offRef.y) > cfg.driftCap * this.g.unit) this.wantDrift = true;
     }
     this.phase = 'target';
+    if (cfg.goBeep) this.sounds.push('go');
   }
 
   _path(tr, at) { if (tr.path.length < 500) tr.path.push([Math.round(at - tr.tTarget), r1(this.hand.x - this.g.cx), r1(this.hand.y - this.g.cy)]); }
@@ -565,7 +649,7 @@ export class ReachCore {
     this.consecAborts++;
     if (this.consecAborts >= this.cfg.abortsBeforeReminder) this.wantDrift = true;
     this.sounds.push('abort');
-    this.phase = 'abort'; this.msgAt = at; this.message = { text: WORDS[reason], warn: true };
+    this.phase = 'abort'; this.msgAt = at; this.message = { text: WORDS[reason === 'no_move' && this.cfg.goBeep ? 'no_move_beep' : reason], warn: true };
   }
 
   // Put an open trial back without a message (pause, window resized).
@@ -589,7 +673,7 @@ export class ReachCore {
     const inTrial = pts.filter((b) => b.t >= tr.tTarget && b.t <= tr.tEnd);
     this.trials.push({
       attempt: tr.attempt, index: p.index, block: p.block, blockName: p.blockName, cycle: p.cycle, attemptOfTrial: p.attempts,
-      target: p.target, feedback: p.feedback, clamp: p.clamp, outcome,
+      target: p.target, field: p.field ?? null, feedback: p.feedback, clamp: p.clamp, outcome,
       tTarget: started ? Math.round(tr.tTarget - this.t0) : null, searchMs: started ? Math.round(tr.searchMs) : null,
       rt: tr.rt === undefined ? null : Math.round(tr.rt), mt: tr.mt === undefined ? null : r1(tr.mt),
       handAngle: tr.handAngle === undefined ? null : Math.round(tr.handAngle * 100) / 100, handRel: tr.handRel === undefined ? null : Math.round(tr.handRel * 100) / 100,
@@ -616,7 +700,9 @@ export class ReachCore {
     if (this.phase === 'screen') { v.lines = this.screen.lines; v.prompt = this.screen.prompt; v.note = this.screen.note; v.ring = this.screen.kind !== 'done' && this.screen.kind !== 'failed' && this.screen.kind !== 'paused'; }
     else if (this.phase === 'look' || this.phase === 'stay') {
       const p = this.prac;
-      if (p.sub === 'on' || p.sub === 'found') { v.target = at2(p.order[p.i], g.dist); v.found = p.sub === 'found'; }
+      // look, with lookGlideMs: the target moves out from the middle, so that the eyes can follow it into a blind field
+      const k = this.phase === 'look' && p.sub === 'on' && this.cfg.lookGlideMs > 0 ? clamp((at - p.at) / this.cfg.lookGlideMs, 0, 1) : 1;
+      if (p.sub === 'on' || p.sub === 'found') { v.target = at2(p.order[p.i], g.dist * (k < 1 ? k * k * (3 - 2 * k) : 1)); v.found = p.sub === 'found'; }
       if (p.sub === 'told') v.message = this.message;
       v.hint = this.phase === 'look' ? 'Look at the target' : 'Keep your eyes on the middle circle';
       const m = this._gazeNow(at);
@@ -646,13 +732,14 @@ export class ReachCore {
     const blocks = this.cfg.blocks.map((b, i) => {
       const rows = ok.filter((t) => t.block === i);
       const rel = rows.map((t) => t.handRel);
-      return { name: b.name, feedback: b.feedback, reaches: rows.length, meanHandAngle: rel.length ? Math.round(rel.reduce((s, v) => s + v, 0) / rel.length * 100) / 100 : null, medianRt: med(rows.map((t) => t.rt)), medianMt: med(rows.map((t) => t.mt)) };
+      const byField = this.cfg.fields ? Object.fromEntries(['blind', 'seen', 'meridian'].map((f) => { const r = rows.filter((t) => t.field === f).map((t) => t.handRel); return [f, { reaches: r.length, meanHandAngle: r.length ? Math.round(r.reduce((x, y) => x + y, 0) / r.length * 100) / 100 : null }]; }).filter(([, v]) => v.reaches)) : undefined;
+      return { name: b.name, feedback: b.feedback, reaches: rows.length, byField, meanHandAngle: rel.length ? Math.round(rel.reduce((s, v) => s + v, 0) / rel.length * 100) / 100 : null, medianRt: med(rows.map((t) => t.rt)), medianMt: med(rows.map((t) => t.mt)) };
     });
     return {
       planned: this.planned, completed: ok.length, attempts: this.trials.length,
       stopped: { eyesMoved: count('fix_away'), eyesNotSeen: count('fix_lost'), eyesClosed: count('eyes_closed'), noMovement: count('no_move'), noReach: count('no_reach') },
       ended: this.failed ? 'tracking_failed' : this.phase === 'screen' && this.screen.kind === 'done' ? 'finished' : 'left',
-      tooSlow: ok.filter((t) => t.tooSlow).length, recalibrations: this.recals, lookCheckPassed: this.check ? this.check.passed : null, blocks,
+      tooSlow: ok.filter((t) => t.tooSlow).length, recalibrations: this.recals, rests: this.events.filter((e) => e.type === 'screen' && e.kind === 'rest').length, lookCheckPassed: this.check ? this.check.passed : null, blocks,
     };
   }
 
@@ -663,6 +750,7 @@ export class ReachCore {
       notes: [
         'geometry.unit is a quarter of the smaller window side (OnPoint\'s target distance): the gaze limits in config are fractions of it. The cursor moves geometry.gain times as far as the mouse, and hand positions are in px of the cursor. After a reach the cursor stays at the endpoint for config.feedbackMs and comes back config.itiMs later.',
         'practice.look: the eyes were sent to each target with the gaze point shown; a row is seen when the gaze point got there, errorPx is its distance from the target, tookMs when it arrived. practice.stay: the eyes were to stay on the middle while each target showed; held is the fixation rule of the reaches.',
+        'field (with config.field set): blind, seen (the mirror place across the vertical meridian) or meridian. With config.view, geometry is in degrees of visual angle: geometry.pxPerDeg at the middle of the screen, config.eccDeg the target distance, config.sizeDeg the target diameter, config.windowDeg the fixation window.',
         'Angles in degrees, counter-clockwise from right (OnPoint). handRel is the hand angle minus the target angle where the hand crossed the target distance. clamp is the angle of the cursor path minus the target angle.',
         'outcome ok is a completed reach. fix_away, fix_lost, eyes_closed, no_move and no_reach stopped the trial, and it was given again later in the same cycle (attemptOfTrial counts).',
         'fix.base is where the gaze point rested during the hold (px from the middle of the screen, x right, y down). The trial was stopped when the median of the last gaze points (config.medianN of them) stayed further than fix.windowPx from it for config.sustainMs, in any direction (config.fixRule any; toward: only towards the target), up to config.postMs after the reach. fix.breakAtMs is when it left. maxDevPx is the largest distance in any direction, maxTowardPx the largest towards the target.',
@@ -676,12 +764,12 @@ export class ReachCore {
 
 // One row per attempt, with OnPoint's column names beside the fixation columns.
 export function toCsv(data, meta = {}) {
-  const cols = ['id', 'trialNum', 'attempt', 'block', 'cycle', 'target_angle', 'trial_type', 'rotation', 'hand_fb_angle', 'hand_angle_rel', 'cursor_angle', 'rt', 'mt', 'search_time', 'reach_feedback', 'outcome', 'attempt_of_trial',
+  const cols = ['id', 'trialNum', 'attempt', 'block', 'cycle', 'target_angle', 'target_field', 'trial_type', 'rotation', 'hand_fb_angle', 'hand_angle_rel', 'cursor_angle', 'rt', 'mt', 'search_time', 'reach_feedback', 'outcome', 'attempt_of_trial',
     'fix_window_px', 'fix_base_x', 'fix_base_y', 'fix_max_dev_px', 'fix_max_toward_px', 'fix_break_ms', 'gaze_points', 'gaze_trusted'];
   const rows = [cols.join(',')];
   for (const t of data.trials) {
     const type = t.feedback === 'veridical' ? 'online_fb' : t.feedback === 'clamp' ? 'clamped_fb' : 'no_fb';
-    const v = [meta.id ?? '', t.index + 1, t.attempt, t.blockName, t.cycle + 1, t.target, type, t.clamp, t.handAngle, t.handRel, t.cursorAngle, t.rt, t.mt, t.searchMs, t.outcome === 'ok' ? (t.tooSlow ? 'too_slow' : 'good_reach') : '', t.outcome, t.attemptOfTrial,
+    const v = [meta.id ?? '', t.index + 1, t.attempt, t.blockName, t.cycle + 1, t.target, t.field ?? '', type, t.clamp, t.handAngle, t.handRel, t.cursorAngle, t.rt, t.mt, t.searchMs, t.outcome === 'ok' ? (t.tooSlow ? 'too_slow' : 'good_reach') : '', t.outcome, t.attemptOfTrial,
       t.fix.windowPx, t.fix.base ? t.fix.base.x : '', t.fix.base ? t.fix.base.y : '', t.fix.maxDevPx, t.fix.maxTowardPx, t.fix.breakAtMs, t.fix.points, t.fix.trusted];
     rows.push(v.map((x) => (x === null || x === undefined ? '' : String(x))).join(','));
   }

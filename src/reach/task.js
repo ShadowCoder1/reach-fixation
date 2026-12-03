@@ -3,7 +3,7 @@
 // text), the mouse through pointer lock as in OnPoint, two tones, and the data
 // at the end. All rules live in core.js; this file only connects it to the
 // browser. The live page gives it the tracker's gaze points through sample().
-import { ReachCore, toCsv } from './core.js?v=3558422ec2';
+import { ReachCore, toCsv } from './core.js?v=6905d8b9b2';
 // The site build loads every script as name.js?v=<stamp> (tools/build-reach-site.sh): that stamp names the version.
 const BUILD = new URL(import.meta.url).searchParams.get('v') || 'dev';
 
@@ -29,8 +29,8 @@ export function createReach({ root, config = {}, seed = null, id = null, lock = 
     if (mute) return;
     try {
       audio = audio || new (window.AudioContext || window.webkitAudioContext)();
-      const o = audio.createOscillator(); const g = audio.createGain(); const t = audio.currentTime; const d = kind === 'done' ? 0.07 : 0.28;
-      o.frequency.value = kind === 'done' ? 880 : 200;
+      const o = audio.createOscillator(); const g = audio.createGain(); const t = audio.currentTime; const d = kind === 'done' ? 0.07 : kind === 'go' ? 0.12 : 0.28;
+      o.frequency.value = kind === 'done' ? 880 : kind === 'go' ? 600 : 200;
       g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.18, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
       o.connect(g).connect(audio.destination); o.start(t); o.stop(t + d + 0.02);
     } catch { /* no sound on this browser */ }
@@ -49,16 +49,21 @@ export function createReach({ root, config = {}, seed = null, id = null, lock = 
     ctx.fillStyle = c.background; ctx.fillRect(0, 0, g.W, g.H);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     if (v.lines) {
-      // The text sits above the ring and is made smaller until it fits there.
-      const top = g.H * 0.09; const room = g.cy - 3 * g.startR - top;
-      for (let size = Math.round(g.font * 0.82); size >= 12; size -= 2) {
+      // The text sits above the ring, left-aligned in a column in the middle (easier to read with a field loss than
+      // centred lines), and is made smaller until it fits there, never below a floor of about 2.6% of the height.
+      const top = g.H * 0.05; const room = g.cy - 2.2 * g.startR - top; const floor = Math.max(14, Math.round(g.font * 0.66));
+      for (let size = Math.round(g.font * 0.82); size >= floor; size -= 1) {
         ctx.font = `${size}px sans-serif`;
-        const paras = v.lines.map((l) => wrap(l, g.W * 0.8)); const lh = size * 1.32; const gap = size * 0.55;
+        const colW = Math.min(g.W * 0.86, size * 44);
+        const paras = v.lines.map((l) => wrap(l, colW)); const lh = size * 1.3; const gap = size * 0.5;
         const height = paras.reduce((s, p) => s + p.length * lh, 0) + gap * (paras.length - 1);
-        if (height > room && size > 12 && v.ring) continue;
-        let y = v.ring ? top + lh / 2 : g.cy - height / 2 + lh / 2;
-        ctx.fillStyle = c.text;
-        for (const p of paras) { for (const l of p) { ctx.fillText(l, g.cx, y); y += lh; } y += gap; }
+        if (height > room && size > floor && v.ring) continue;
+        const widest = Math.max(...paras.flat().map((l) => ctx.measureText(l).width));
+        const x0 = g.cx - widest / 2;
+        let y = v.ring ? Math.max(top, g.cy - 2.2 * g.startR - height) + lh / 2 : g.cy - height / 2 + lh / 2;
+        ctx.fillStyle = c.text; ctx.textAlign = 'left';
+        for (const p of paras) { for (const l of p) { ctx.fillText(l, x0, y); y += lh; } y += gap; }
+        ctx.textAlign = 'center';
         break;
       }
     }
@@ -87,6 +92,7 @@ export function createReach({ root, config = {}, seed = null, id = null, lock = 
   function onKey(e) {
     if (!on || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (k === ' ' && core.phase === 'screen' && core.screen.kind === 'small' && !document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
     if (k === ' ' || k === 'c') { e.preventDefault(); grab(); core.key(k, now()); }
   }
   function onClick() { if (!on) return; if (!lock) core.resume(now()); else grab(); }

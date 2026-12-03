@@ -13,7 +13,7 @@ class WorkerTracker {
 
   async init() {
     const tag = document.querySelector('script[src*="@saccadejs/core"]');
-    this.worker = new Worker(new URL('./saccade-worker.js?v=3558422ec2', import.meta.url));
+    this.worker = new Worker(new URL('./saccade-worker.js?v=6905d8b9b2', import.meta.url));
     const ready = new Promise((resolve, reject) => {
       this.worker.onerror = (e) => reject(new Error(e.message || 'the worker could not be started'));
       this.worker.onmessage = (e) => {

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reaching task: set up a participant link</title>
+<style>
+  body { margin: 0; padding: 28px 32px 60px; font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; font-size: 15px; line-height: 1.45; color: #111; background: #fff; max-width: 880px; }
+  h1 { font-size: 22px; font-weight: 600; margin: 0 0 6px; }
+  h2 { font-size: 16px; font-weight: 600; margin: 26px 0 8px; border-bottom: 1px solid #ccc; padding-bottom: 3px; }
+  p { margin: 0 0 10px; }
+  table { border-collapse: collapse; }
+  td { padding: 4px 14px 4px 0; vertical-align: top; }
+  td:first-child { width: 290px; }
+  input[type=number] { width: 80px; font: inherit; }
+  input[type=text] { width: 200px; font: inherit; }
+  select { font: inherit; }
+  .hint { color: #666; font-size: 13px; }
+  #link { width: 100%; box-sizing: border-box; font: 13px Menlo, Consolas, monospace; padding: 6px; }
+  #checks li { margin-bottom: 4px; }
+  .bad { color: #b00000; }
+  button { font: inherit; padding: 4px 14px; }
+</style>
+</head>
+<body>
+<h1>Reaching task: set up a participant link</h1>
+<p>Fill in the participant's details. The link at the bottom carries them; send that link to the participant. Nothing is stored on this page.</p>
+
+<h2>Visual field</h2>
+<table>
+<tr><td>Blind field</td><td><select id="field">
+  <option value="">None (8 targets all around)</option>
+  <option value="RH">RH: right hemianopia</option>
+  <option value="LH">LH: left hemianopia</option>
+  <option value="RUQ">RUQ: right upper quadrantanopia</option>
+  <option value="LUQ">LUQ: left upper quadrantanopia</option>
+  <option value="RLQ">RLQ: right lower quadrantanopia</option>
+  <option value="LLQ">LLQ: left lower quadrantanopia</option>
+</select></td></tr>
+<tr><td>Targets on the vertical meridian too</td><td><input type="checkbox" id="meridian"> <span class="hint">off: no target closer than 22.5 degrees of polar angle to a meridian</span></td></tr>
+<tr><td>Target distance from the middle</td><td><input type="number" id="ecc" value="10" min="1" max="40" step="0.5"> degrees</td></tr>
+<tr><td>Macular sparing</td><td><input type="number" id="sparing" value="0" min="0" max="30" step="0.5"> degrees <span class="hint">0 if none</span></td></tr>
+<tr><td>Target size (diameter)</td><td><input type="number" id="size" value="2" min="0.2" max="10" step="0.1"> degrees</td></tr>
+<tr><td>Fixation window (radius)</td><td><input type="number" id="windowdeg" value="3" min="0.5" max="15" step="0.5"> degrees <span class="hint">a look further than this from the middle stops the trial</span></td></tr>
+</table>
+
+<h2>Screen and distance</h2>
+<table>
+<tr><td>Viewing distance (eyes to screen)</td><td><input type="number" id="distcm" value="50" min="20" max="200" step="1"> cm</td></tr>
+<tr><td>Screen width (the picture, not the frame)</td><td><input type="number" id="screencm" value="" min="10" max="200" step="0.1"> cm <span class="hint">leave empty: the participant measures the screen with a bank card</span></td></tr>
+</table>
+
+<h2>Trials</h2>
+<table>
+<tr><td>Cycles with the cursor shown</td><td><input type="number" id="c1" value="3" min="0" max="200" step="1"></td></tr>
+<tr><td>Cycles with the clamped cursor</td><td><input type="number" id="c2" value="20" min="0" max="200" step="1"></td></tr>
+<tr><td>Cycles with no cursor</td><td><input type="number" id="c3" value="3" min="0" max="200" step="1"> <span class="hint">one cycle is one reach to every target</span></td></tr>
+<tr><td>Clamp</td><td><input type="number" id="clamp" value="15" min="0" max="90" step="1"> degrees, <select id="clampdir"><option value="">direction at random</option><option value="1">counter-clockwise</option><option value="-1">clockwise</option></select></td></tr>
+<tr><td>Rest every</td><td><input type="number" id="breakmin" value="5" min="0" max="120" step="1"> minutes <span class="hint">0: no rests but between parts</span></td></tr>
+<tr><td>Calibration again every</td><td><input type="number" id="recalmin" value="10" min="0" max="120" step="1"> minutes <span class="hint">done at the next rest; 0: never</span></td></tr>
+<tr><td>Participant ID</td><td><input type="text" id="pid" value=""> <span class="hint">written into the data file</span></td></tr>
+</table>
+
+<h2>Design</h2>
+<ul id="checks"></ul>
+
+<h2>Participant link</h2>
+<p><input id="link" readonly> </p>
+<p><button id="copy">Copy the link</button> <span id="copied" class="hint"></span></p>
+<script type="module" src="./src/reach/setup.js?v=6905d8b9b2"></script>
+</body>
+</html>

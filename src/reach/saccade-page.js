@@ -5,35 +5,69 @@
 // the browser allows it (saccade-tracker.js). Nothing of Fovea's own tracker runs on this page. Every camera
 // frame's gaze point, the model's weight for it (low during a blink) and whether a face was found go to the task.
 // The participant's data leaves the computer only as the two downloads at the end.
-import { createReach } from './task.js?v=3558422ec2';
-import { openTracker } from './saccade-tracker.js?v=3558422ec2';
+import { createReach } from './task.js?v=6905d8b9b2';
+import { targetSet, geometry, DEFAULTS } from './core.js?v=6905d8b9b2';
+import { openTracker } from './saccade-tracker.js?v=6905d8b9b2';
 
 const SAC = window.Saccade;
 const VERSION = '1.0.0';
-const SETTLE_MS = 1000; const CAPTURE_MS = 500;
+// The dots: saccade.js's 13 places, the middle first and last (twice the data at the middle), the other 12 in a
+// random order, and the dot glides from one place to the next so that it can be followed with the eyes (also into a
+// blind field). The glide takes 0.3 to 1.2 s, by its length; the eyes then have AFTER_MS before the frames are taken.
+const CAPTURE_MS = 500; const GLIDE_MIN = 300; const GLIDE_MAX = 1200; const AFTER_MS = 800; const FIRST_MS = 1000;
+const CARD_CM = 8.56; const CARD_RATIO = 53.98 / 85.6; // ISO/IEC 7810 ID-1: bank cards, credit cards
 const q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
 const box = $('box'); const screenEl = $('screen'); const cal = $('cal'); const calMsg = $('calMsg'); const target = $('target');
 const reachEl = $('reach'); const endNow = $('endNow'); const holder = $('holder');
 
+// What the experimenter set in the link (setup.html writes it). Wrong values are listed, not guessed.
+const linkErrors = [];
+function num(key, lo, hi, what) {
+  if (!q.has(key) || q.get(key) === '') return null;
+  const v = Number(q.get(key));
+  if (!Number.isFinite(v) || v < lo || v > hi) { linkErrors.push(`${what} (${key}=${q.get(key)}) must be a number from ${lo} to ${hi}.`); return null; }
+  return v;
+}
 function reachConfig() {
-  // The dots are done once, at the start, and never again: a failed space bar check is tried once more, then the
-  // gaze point measured there is taken as the zero; a failed look check is written down, not repeated.
+  // The dots are done again only at the planned rests (recalEveryMs): a failed space bar check is tried once more,
+  // then the gaze point measured there is taken as the zero; a failed look check is written down, not repeated.
   const c = { maxRecalibrations: 0, giveUp: false, failsBeforeRecal: 2 };
-  const three = (n) => [{ name: 'baseline', feedback: 'veridical', cycles: n[0] }, { name: 'clamp', feedback: 'clamp', cycles: n[1] }, { name: 'aftereffect', feedback: 'none', cycles: n[2] }].filter((b) => b.cycles > 0);
+  // Only no-feedback reaching: its block is called nofeedback (otherwise aftereffect, after the clamp).
+  const three = (n) => [{ name: 'baseline', feedback: 'veridical', cycles: n[0] }, { name: 'clamp', feedback: 'clamp', cycles: n[1] }, { name: n[0] || n[1] ? 'aftereffect' : 'nofeedback', feedback: 'none', cycles: n[2] }].filter((b) => b.cycles > 0);
   if (q.get('demo')) c.blocks = three([1, 3, 1]);
   const cyc = (q.get('cycles') || '').split(',').map(Number);
   if (cyc.length === 3 && cyc.every((v) => Number.isInteger(v) && v >= 0 && v <= 200) && cyc.some((v) => v > 0)) c.blocks = three(cyc);
   const cl = Number(q.get('clamp'));
   if (q.has('clamp') && Number.isFinite(cl) && Math.abs(cl) <= 90) { c.clampDeg = Math.abs(cl); c.clampSign = cl < 0 ? -1 : 1; }
+  const cd = Number(q.get('clampdeg')); // the size only; the direction is drawn at random
+  if (!q.has('clamp') && q.has('clampdeg') && Number.isFinite(cd) && cd >= 0 && cd <= 90) c.clampDeg = cd;
   const fw = Number(q.get('window'));
   if (fw >= 0.2 && fw <= 1) c.fixWindow = fw;
   if (q.get('nofix')) c.enforce = false;
   if (q.get('fixrule') === 'toward') c.fixRule = 'toward';
+  // Blind field and degrees of visual angle.
+  const field = (q.get('field') || '').toUpperCase();
+  if (field) {
+    if (!['RH', 'LH', 'RUQ', 'LUQ', 'RLQ', 'LLQ'].includes(field)) linkErrors.push(`The blind field (field=${q.get('field')}) must be one of RH, LH, RUQ, LUQ, RLQ, LLQ.`);
+    else { const t = targetSet(field, q.get('meridian') === '1'); Object.assign(c, { field, targets: t.targets, fields: t.fields, meridian: q.get('meridian') === '1', goBeep: true, lookGlideMs: 900 }); }
+  }
+  const ecc = num('ecc', 1, 40, 'The target distance in degrees'); const dist = num('distcm', 20, 200, 'The viewing distance in cm');
+  const size = num('size', 0.2, 10, 'The target size in degrees'); const wdeg = num('windowdeg', 0.5, 15, 'The fixation window in degrees');
+  const sparing = num('sparing', 0, 30, 'The macular sparing in degrees'); const scr = num('screencm', 10, 200, 'The screen width in cm');
+  const bm = num('breakmin', 0, 120, 'The minutes between rests'); const rm = num('recalmin', 0, 120, 'The minutes between calibrations');
+  if (bm !== null) c.breakEveryMs = bm * 60000;
+  if (rm !== null) c.recalEveryMs = rm * 60000;
+  if (field && ecc === null && !linkErrors.length) linkErrors.push('With a blind field the link needs the target distance in degrees (ecc=...).');
+  if (ecc !== null && dist === null && !linkErrors.length) linkErrors.push('The link needs the viewing distance in cm (distcm=...) to place the targets in degrees.');
+  if (ecc !== null && sparing !== null && ecc <= sparing) linkErrors.push(`The targets (${ecc} degrees out) must be further out than the macular sparing (${sparing} degrees).`);
+  if (ecc !== null && dist !== null) Object.assign(c, { eccDeg: ecc, sizeDeg: size ?? DEFAULTS.sizeDeg, windowDeg: wdeg ?? DEFAULTS.windowDeg, sparingDeg: sparing ?? 0, distCm: dist, screenCm: scr });
   return c;
 }
 const config = reachConfig();
-const nReaches = (config.blocks || [{ cycles: 3 }, { cycles: 20 }, { cycles: 3 }]).reduce((sum, b) => sum + b.cycles * 8, 0);
+const nReaches = (config.blocks || DEFAULTS.blocks).reduce((sum, b) => sum + b.cycles * (config.targets || DEFAULTS.targets).length, 0);
+const inDegrees = !!config.distCm;
+let screenScale = null; // px per cm, and how it was found
 
 let tracker = null; let initInfo = null; let pageThreadWhy = null; let reach = null; let feeding = false; let calGeom = null; let busy = false; let done = false;
 let lastFaceAt = -Infinity; let lastResizeAt = -Infinity; let lastFrameAt = -Infinity; let restarts = 0;
@@ -85,18 +119,53 @@ function page(...parts) {
 function button(label, onClick) { const b = el('button', label); b.addEventListener('click', onClick); return b; }
 function fail(text) { page(el('h1', 'Something went wrong'), el('p', text), el('p', 'Reload the page to try again.', 'muted')); }
 
+const inches = (cm) => Math.round(cm / 2.54);
 function intro() {
   if (!SAC || !SAC.SaccadeTracker) { fail('The eye tracker (saccade.js) could not be loaded. Check the internet connection.'); return; }
-  const minutes = Math.max(2, Math.round(nReaches * 4.4 / 60 + 3));
+  if (linkErrors.length) { page(el('h1', 'This link is not complete'), ...linkErrors.map((t) => el('p', t)), el('p', 'Please tell the person who sent you the link.', 'muted')); return; }
+  const reachMin = nReaches * 4.4 / 60; const recal = config.recalEveryMs ?? DEFAULTS.recalEveryMs;
+  const minutes = Math.max(3, Math.round(reachMin + 3 + (recal > 0 ? Math.floor(reachMin * 60000 / recal) * 0.7 : 0)));
   page(el('h1', 'Reaching task'),
-    el('p', `A reaching task with eye tracking, about ${minutes} minutes. Use a mouse or a trackpad.`),
-    el('p', 'Sit as you normally do, with your whole face in view of the camera and light on your face, and keep your head still. The camera picture stays on this computer: only numbers are kept (where the eyes and the hand were).'),
-    el('p', 'Use Chrome or Edge on a laptop or desktop computer.', 'muted'),
+    el('p', `In this task you move the mouse to targets on the screen while you keep your eyes on the middle of the screen. It takes about ${minutes} minutes, with short rests.`),
+    el('p', 'The camera follows your eyes. The video is not recorded and does not leave this computer. We keep only numbers: where you looked and where you moved the mouse.'),
+    inDegrees ? el('p', `You will sit ${config.distCm} cm (${inches(config.distCm)} inches) from the screen. Have a tape measure or ruler ready.${config.screenCm ? '' : ' You will also need a bank card, or any card of the same size, to measure the screen.'}`) : null,
+    el('p', 'You need a mouse or a trackpad, and Chrome or Edge on a laptop or desktop computer.', 'muted'),
     button('Start', start));
+}
+
+// The screen's px per cm: from the screen width in the link, or with a bank card held against the screen.
+function measureCard() {
+  return new Promise((resolve) => {
+    let w = Math.round(CARD_CM * 38);
+    const card = el('div', '', 'card'); const slider = document.createElement('input');
+    Object.assign(slider, { type: 'range', min: 120, max: 1000, step: 1 }); slider.className = 'cardSlider';
+    const set = (v) => { w = Math.max(120, Math.min(1000, Math.round(v))); card.style.width = `${w}px`; card.style.height = `${Math.round(w * CARD_RATIO)}px`; slider.value = w; };
+    slider.addEventListener('input', () => set(Number(slider.value)));
+    const key = (e) => { if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { set(w + 1); e.preventDefault(); } if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { set(w - 1); e.preventDefault(); } };
+    window.addEventListener('keydown', key);
+    const smaller = button('Smaller', () => set(w - 2)); const bigger = button('Bigger', () => set(w + 2));
+    const row = el('p'); row.append(smaller, ' ', slider, ' ', bigger);
+    const done = button('Done', () => { window.removeEventListener('keydown', key); resolve(w / CARD_CM); });
+    set(w);
+    page(el('h1', 'Measure the screen'),
+      el('p', 'Hold a bank card (or any card of the same size) flat against the screen, over the box below, with one corner on the top left corner of the box.'),
+      el('p', 'Make the box exactly as wide as the card with the slider, the buttons or the arrow keys. Then press Done.'),
+      card, row, done);
+  });
 }
 
 async function start(e) {
   e.target.disabled = true;
+  if (inDegrees) {
+    // Before the camera: the targets have to fit on this screen at this distance.
+    screenScale = config.screenCm ? { pxPerCm: screen.width / config.screenCm, from: 'screen width in the link' } : { pxPerCm: await measureCard(), from: 'bank card' };
+    const g = geometry(screen.width, screen.height, { ...config, view: { pxPerCm: screenScale.pxPerCm, distCm: config.distCm } });
+    if (!g.fits) {
+      const max = Math.atan(g.maxDist / screenScale.pxPerCm / config.distCm) * 180 / Math.PI;
+      page(el('h1', 'The targets do not fit on this screen'), el('p', `At ${config.distCm} cm from this screen, targets ${config.eccDeg} degrees from the middle would be off the screen. The most that fits is ${Math.floor(max * 10) / 10} degrees.`), el('p', 'Please tell the person who sent you the link.', 'muted'));
+      return;
+    }
+  }
   const status = el('p', 'Starting the camera. Allow the camera when the browser asks.');
   page(el('h1', 'Reaching task'), status);
   const onProgress = ({ stage, loaded, total }) => {
@@ -137,21 +206,48 @@ function checkCamera() {
   const face = el('p', '');
   const go = button('Continue', () => { clearInterval(timer); fullScreen(); if (tracker.hidePreview) tracker.hidePreview(); else holder.appendChild(v); calibrate('first').then(startTask); });
   go.disabled = true;
-  page(el('p', 'Check the picture: your whole face should be in it, with light on your face and not behind you. Sit at a comfortable distance. From now on keep your head still.'), v, face, go);
+  page(el('p', 'Check the picture below. Your whole face should be in it, with light on your face (not behind you).'),
+    inDegrees ? el('p', `Sit so that your eyes are ${config.distCm} cm (${inches(config.distCm)} inches) from the screen. Measure it, then stay there.`) : el('p', 'Sit at a comfortable distance.'),
+    el('p', 'From now on, try to keep your head still.'), v, face, go);
   const timer = setInterval(() => {
     const seen = performance.now() - lastFaceAt < 600;
-    face.textContent = seen ? 'Face found.' : 'No face found yet.'; face.className = seen ? '' : 'warn'; go.disabled = !seen;
+    face.textContent = seen ? 'Your face is found.' : 'Your face is not found yet.'; face.className = seen ? '' : 'warn'; go.disabled = !seen;
   }, 200);
 }
 
 // ---- calibration, as saccade.js does it
 
-function showTarget(t, phase) {
-  if (!t) { target.className = ''; return; }
+// The dot glides from the last place to the next in glideMs; the ring then shrinks onto it while the eyes settle.
+let calAt = null;
+function showTarget(t, phase, glideMs = 0, settleMs = FIRST_MS) {
+  if (!t) { target.className = ''; calAt = null; return; }
+  target.style.setProperty('--glide', `${calAt ? glideMs : 0}ms`); target.style.setProperty('--settle', `${Math.max(200, settleMs - glideMs)}ms`);
+  target.style.transition = calAt ? '' : 'none';
   target.style.left = `${t.x * 100}%`; target.style.top = `${t.y * 100}%`;
-  target.className = '';
+  target.classList.remove('settle', 'capture');
   void target.offsetWidth; // restart the ring's shrink for every dot
-  target.className = `on ${phase}`;
+  target.classList.add('on', phase);
+  calAt = t;
+}
+function calSequence() {
+  const all = SAC.defaultGrid13(); const mid = all.find((p) => p.x === 0.5 && p.y === 0.5);
+  const rest = all.filter((p) => p !== mid);
+  for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [rest[i], rest[j]] = [rest[j], rest[i]]; }
+  return [mid, ...rest, mid];
+}
+// saccade.js's own calibration routine, one place at a time (so each glide gets its own time); the dot stays on the
+// screen between places.
+async function runDots(seq) {
+  const W = window.innerWidth; const H = window.innerHeight; const diag = Math.hypot(W, H);
+  const points = []; const glides = [];
+  for (let i = 0; i < seq.length; i++) {
+    const p = seq[i]; const prev = seq[i - 1];
+    const glide = i === 0 ? 0 : Math.round(Math.min(GLIDE_MAX, Math.max(GLIDE_MIN, GLIDE_MAX * Math.hypot((p.x - prev.x) * W, (p.y - prev.y) * H) / (0.9 * diag))));
+    const settle = i === 0 ? FIRST_MS : glide + AFTER_MS;
+    glides.push(glide);
+    points.push(...await SAC.runCalibration(tracker, [p], { settleMs: settle, captureMs: CAPTURE_MS }, { showTarget: (t, phase) => { if (t) showTarget(t, phase, glide, settle); } }));
+  }
+  return { points, glides };
 }
 
 function spaceBar() {
@@ -164,9 +260,9 @@ function spaceBar() {
 async function calibrate(kind) {
   busy = true;
   screenEl.hidden = true; cal.hidden = false; target.className = '';
-  let note = kind === 'screen' ? 'The screen or the page zoom changed, so the eye tracking has to be set up again. ' : kind === 'again' ? 'The eye tracking has to be set up again. ' : '';
+  let note = kind === 'screen' ? 'The screen or the page zoom changed, so the eye tracking has to be set up again. ' : kind === 'again' ? 'The eye tracking has to be set up again. ' : kind === 'scheduled' ? 'Once more, to keep the eye tracking accurate. ' : '';
   for (;;) {
-    calMsg.textContent = `${note}Dots will appear one after another. Look at each dot until it disappears, and keep your head still. Press the space bar to begin.`;
+    calMsg.textContent = `${note}A white dot will appear in the middle of the screen. Then it moves from place to place. Follow it with your eyes and keep looking at it until it disappears (about half a minute). Keep your head still. Press the space bar to begin.`;
     calMsg.hidden = false;
     await spaceBar();
     calMsg.hidden = true;
@@ -174,17 +270,17 @@ async function calibrate(kind) {
     const g0 = geom();
     tracker.clearCalibration();
     calFrames = { n: 0, w: [], t0: performance.now() };
-    let points = []; let fit = null; let error = null;
+    let points = []; let fit = null; let error = null; const seq = calSequence(); let glides = [];
     try {
-      points = await SAC.runCalibration(tracker, SAC.defaultGrid13(), { settleMs: SETTLE_MS, captureMs: CAPTURE_MS }, { showTarget });
+      ({ points, glides } = await runDots(seq));
       fit = tracker.fitCalibration();
     } catch (err) { error = String(err && err.message ? err.message : err); }
     showTarget(null);
     const g1 = geom(); const changed = !sameGeom(g0, g1);
     const cf = calFrames; calFrames = null;
     const few = cf.n < 26; // two pictures a dot: fewer, and the camera has stopped
-    calibrations.push({ kind, at: new Date().toISOString(), t: Math.round(performance.now()), viewport: [g1.w, g1.h], pageOnScreen: [g1.left, g1.top], fullScreen: !!document.fullscreenElement, devicePixelRatio: g1.dpr, windowChanged: changed, points: points.length, pictures: cf.n, fit, error });
-    if (!error && !few && fit && points.length >= 9 && !changed) { calGeom = g1; setFrameStats(cf); break; }
+    calibrations.push({ kind, at: new Date().toISOString(), t: Math.round(performance.now()), viewport: [g1.w, g1.h], pageOnScreen: [g1.left, g1.top], fullScreen: !!document.fullscreenElement, devicePixelRatio: g1.dpr, windowChanged: changed, points: points.length, sequence: seq.map((p) => [p.x, p.y]), glideMs: glides, pictures: cf.n, fit, error });
+    if (!error && !few && fit && points.length >= 12 && !changed) { calGeom = g1; setFrameStats(cf); break; }
     note = changed ? 'The window changed while the dots were shown, so they have to be shown again. ' : error || few ? 'The camera stopped sending pictures. Make sure no other program is using it. ' : 'Your face was not found at enough of the dots. Make sure your whole face is in view of the camera. ';
   }
   cal.hidden = true; busy = false;
@@ -208,10 +304,16 @@ function setFrameStats(cf) {
 
 function startTask() {
   screenEl.hidden = true; reachEl.hidden = false;
+  // In degrees: px per cm from the bank card, or from the screen width in the link and the page's width in full
+  // screen (which follows the page zoom; screen.width when full screen was refused).
+  if (inDegrees) {
+    if (screenScale.from !== 'bank card') screenScale = { pxPerCm: (document.fullscreenElement ? window.innerWidth : screen.width) / config.screenCm, from: document.fullscreenElement ? 'screen width in the link, page width in full screen' : 'screen width in the link, screen.width' };
+    config.view = { pxPerCm: screenScale.pxPerCm, distCm: config.distCm, from: screenScale.from };
+  }
   reach = createReach({
     root: reachEl, config, seed: q.has('seed') ? Number(q.get('seed')) : null, id: q.get('id') || q.get('PROLIFIC_PID') || null,
     lock: !q.get('nolock'), mute: !!q.get('mute'), showGaze: !!(q.get('showgaze') || q.get('gaze')),
-    onRecalibrate: () => { again('again'); },
+    onRecalibrate: () => { again(reach.core().recalWhy === 'scheduled' ? 'scheduled' : 'again'); },
     onEnd: () => { finish(); },
   });
   reach.open(); feeding = true;
@@ -234,7 +336,7 @@ function startTask() {
 async function again(kind) {
   if (busy || done) return;
   feeding = false; endNow.hidden = true;
-  reach.close(kind !== 'again');
+  reach.close(kind === 'screen'); // asked by the task (failure or a planned rest): nothing to pause
   await calibrate(kind);
   reach.open(); feeding = true; reach.recalibrated();
 }
@@ -264,7 +366,7 @@ function finish() {
   res.json.tracker = {
     name: 'saccade.js', package: '@saccadejs/core', version: VERSION, executionProvider: initInfo ? initInfo.ep : null, thread: tracker.thread, pageThreadWhy,
     video: initInfo ? [initInfo.videoWidth, initInfo.videoHeight] : null, model: tracker ? tracker.getModelIdentity() : null,
-    grid: 'defaultGrid13', settleMs: SETTLE_MS, captureMs: CAPTURE_MS, calibrations, frameStats, screenChanges, videoRestarts: restarts,
+    grid: 'defaultGrid13, the middle first and last, the other 12 in a random order, the dot gliding between places', glideMs: [GLIDE_MIN, GLIDE_MAX], afterGlideMs: AFTER_MS, firstMs: FIRST_MS, captureMs: CAPTURE_MS, calibrations, frameStats, screenChanges, videoRestarts: restarts,
     note: 'Gaze points are saccade.js gaze (fractions of the window at calibration) times the window size at calibration, moved by how far the page area has moved on the screen since then, in px of the window at the time. Each gaze row ends with the frame weight; a weight under config.minWeight counts as a blink.',
   };
   // The last frame is still in the eye model: it is let finish before the model is released.
@@ -279,6 +381,7 @@ function finish() {
   page(el('h1', s.ended === 'finished' ? 'Finished. Thank you.' : s.ended === 'tracking_failed' ? 'The task ended early' : 'The task was ended early'),
     el('p', `${s.completed} of ${s.planned} reaches made. ${stopped} ${stopped === 1 ? 'trial was' : 'trials were'} stopped and given again (${s.stopped.eyesMoved} because the eyes left the middle, ${s.stopped.eyesNotSeen + s.stopped.eyesClosed} because the eyes were shut or not seen, ${s.stopped.noMovement + s.stopped.noReach} because the hand did not move).`),
     s.ended === 'tracking_failed' ? el('p', 'The eye tracking did not work well enough on this computer.') : null,
+    s.blocks.some((b) => b.byField) ? el('p', `Reaches made: ${['blind', 'seen', 'meridian'].map((f) => [f, s.blocks.reduce((n, b) => n + (b.byField && b.byField[f] ? b.byField[f].reaches : 0), 0)]).filter(([, n]) => n).map(([f, n]) => (f === 'meridian' ? `${n} on the vertical meridian` : `${n} into the ${f} field`)).join(', ')}.`) : null,
     pr.look && pr.stay ? el('p', `Eye check at the start: the eyes were found on ${pr.look.seen} of ${pr.look.rows.length} targets, and stayed on the middle for ${pr.stay.held} of ${pr.stay.targets}.`) : null,
     s.lookCheckPassed === false ? el('p', 'The check was not passed: on this computer a look at the target may go unnoticed.', 'muted') : null,
     links);
