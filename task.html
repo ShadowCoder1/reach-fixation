@@ -9,7 +9,8 @@
      (baseline, clamp, no feedback; one reach per target a cycle), clamp=15 or -15, window=0.6, fixrule=toward,
      nofix=1, id=..., seed=..., showgaze=1 (a grey dot where the tracker puts the eyes; setting up only);
      blind field: field=RH|LH|RUQ|LUQ|RLQ|LLQ, meridian=1; degrees: ecc, size, windowdeg, sparing (degrees),
-     distcm, screencm (cm; without screencm the screen is measured with a bank card); breakmin, recalmin. -->
+     distcm, screencm (cm; without screencm the screen is measured with a bank card), blindspot=0 (no blind-spot
+     test of the distance: the distance asked for is taken as it is); breakmin, recalmin. -->
 <style>
   html, body { margin: 0; height: 100%; background: #000; color: #fff; font-family: sans-serif; }
   #screen { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; overflow: auto; }
@@ -41,6 +42,16 @@
   /* the bank card outline: 85.60 x 53.98 mm with its rounded corners */
   #box .card { box-sizing: border-box; border: 2px solid #fff; border-radius: 3.7% / 5.9%; margin: 18px auto 8px; }
   #box .cardSlider { width: 50%; vertical-align: middle; }
+  /* the blind-spot test of the viewing distance: a white square, a red dot moving away from it, a line of text */
+  #spot { position: fixed; inset: 0; background: #000; cursor: none; z-index: 25; }
+  #spot[hidden] { display: none; }
+  #spotMsg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(680px, 86vw); text-align: left; font-size: 20px; line-height: 1.45; }
+  #spotMsg h1 { font-size: 30px; font-weight: normal; margin: 0 0 18px; }
+  #spotMsg p { margin: 0 0 14px; }
+  #spotMsg.top { top: 5%; transform: translate(-50%, 0); text-align: center; color: #ccc; font-size: 18px; }
+  #spotSq, #spotDot { position: absolute; display: none; }
+  #spotSq { background: #fff; }
+  #spotDot { background: #ff2a2a; border-radius: 50%; }
   #reach { position: fixed; inset: 0; z-index: 10; }
   #reach[hidden] { display: none; }
   #endNow { position: fixed; left: 50%; bottom: 7%; transform: translateX(-50%); z-index: 15; }
@@ -51,9 +62,10 @@
 <body>
 <div id="screen"><div id="box"></div></div>
 <div id="cal" hidden><div id="calMsg"></div><div id="target"><div class="ring"></div><div class="dot"></div></div></div>
+<div id="spot" hidden><div id="spotMsg"></div><div id="spotSq"></div><div id="spotDot"></div></div>
 <div id="reach" hidden></div>
 <button id="endNow" hidden>End the task now and get the data</button>
 <div id="holder"></div>
-<script type="module" src="./src/reach/saccade-page.js?v=6905d8b9b2"></script>
+<script type="module" src="./src/reach/saccade-page.js?v=428bf6ef78"></script>
 </body>
 </html>

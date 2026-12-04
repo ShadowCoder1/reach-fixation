@@ -46,7 +46,8 @@
 
 <h2>Screen and distance</h2>
 <table>
-<tr><td>Viewing distance (eyes to screen)</td><td><input type="number" id="distcm" value="50" min="20" max="200" step="1"> cm</td></tr>
+<tr><td>Viewing distance (eyes to screen)</td><td><input type="number" id="distcm" value="50" min="20" max="200" step="1"> cm <span class="hint">the participant is asked to sit at this distance</span></td></tr>
+<tr><td>Measure the distance</td><td><input type="checkbox" id="blindspot" checked> blind-spot test <span class="hint">the virtual chinrest (Li et al. 2020), at the start and before each new calibration</span></td></tr>
 <tr><td>Screen width (the picture, not the frame)</td><td><input type="number" id="screencm" value="" min="10" max="200" step="0.1"> cm <span class="hint">leave empty: the participant measures the screen with a bank card</span></td></tr>
 </table>
 
@@ -67,6 +68,6 @@
 <h2>Participant link</h2>
 <p><input id="link" readonly> </p>
 <p><button id="copy">Copy the link</button> <span id="copied" class="hint"></span></p>
-<script type="module" src="./src/reach/setup.js?v=6905d8b9b2"></script>
+<script type="module" src="./src/reach/setup.js?v=428bf6ef78"></script>
 </body>
 </html>

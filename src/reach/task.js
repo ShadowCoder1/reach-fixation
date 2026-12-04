@@ -3,7 +3,7 @@
 // text), the mouse through pointer lock as in OnPoint, two tones, and the data
 // at the end. All rules live in core.js; this file only connects it to the
 // browser. The live page gives it the tracker's gaze points through sample().
-import { ReachCore, toCsv } from './core.js?v=6905d8b9b2';
+import { ReachCore, toCsv } from './core.js?v=428bf6ef78';
 // The site build loads every script as name.js?v=<stamp> (tools/build-reach-site.sh): that stamp names the version.
 const BUILD = new URL(import.meta.url).searchParams.get('v') || 'dev';
 
@@ -143,12 +143,14 @@ export function createReach({ root, config = {}, seed = null, id = null, lock = 
       if (document.pointerLockElement === root) document.exitPointerLock();
     },
     recalibrated() { core.recalibrated(now()); },
+    // A new viewing distance: the task is drawn for it (only while it is closed).
+    setView(view) { core.setView(view, now()); },
     layout() { if (on) layout(); },
-    // One gaze answer of the tracker: x, y in px of the window (null when there is none), blink (eyelid) or weight (saccade.js), face.
+    // One gaze answer of the tracker: x, y in px of the window (null when there is none), blink (eyelid) or weight (saccade.js), face, dist (cm, from the face size).
     sample(s) {
       if (!on || !core) return;
       const at = now(); lastGaze = s; gazeN++; if (gazeFirst === null) gazeFirst = at; gazeLast = at;
-      core.gaze({ t: s.t, at, x: s.x, y: s.y, blink: s.blink, weight: s.weight, face: s.face });
+      core.gaze({ t: s.t, at, x: s.x, y: s.y, blink: s.blink, weight: s.weight, face: s.face, dist: s.dist });
     },
     result,
     hasData: () => !!core && core.trials.length > 0,

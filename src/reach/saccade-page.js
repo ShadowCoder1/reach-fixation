@@ -5,9 +5,13 @@
 // the browser allows it (saccade-tracker.js). Nothing of Fovea's own tracker runs on this page. Every camera
 // frame's gaze point, the model's weight for it (low during a blink) and whether a face was found go to the task.
 // The participant's data leaves the computer only as the two downloads at the end.
-import { createReach } from './task.js?v=6905d8b9b2';
-import { targetSet, geometry, DEFAULTS } from './core.js?v=6905d8b9b2';
-import { openTracker } from './saccade-tracker.js?v=6905d8b9b2';
+// In degrees, the viewing distance is measured with the blind-spot test (blindspot.js, the virtual chinrest of Li et
+// al. 2020) after the camera check and again before every planned calibration; the task is drawn for the distance
+// measured. Between the tests the size of the face in the camera picture gives the distance of every trial.
+import { createReach } from './task.js?v=428bf6ef78';
+import { targetSet, geometry, DEFAULTS } from './core.js?v=428bf6ef78';
+import { openTracker } from './saccade-tracker.js?v=428bf6ef78';
+import { spotEye, spotRound, spotInBand, spotState, SPOT_DEG, SPOT_REPS, SPOT_SPEED_CM_S, SPOT_BAND } from './blindspot.js?v=428bf6ef78';
 
 const SAC = window.Saccade;
 const VERSION = '1.0.0';
@@ -20,6 +24,7 @@ const q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
 const box = $('box'); const screenEl = $('screen'); const cal = $('cal'); const calMsg = $('calMsg'); const target = $('target');
 const reachEl = $('reach'); const endNow = $('endNow'); const holder = $('holder');
+const spot = $('spot'); const spotMsg = $('spotMsg'); const spotSq = $('spotSq'); const spotDot = $('spotDot');
 
 // What the experimenter set in the link (setup.html writes it). Wrong values are listed, not guessed.
 const linkErrors = [];
@@ -67,7 +72,18 @@ function reachConfig() {
 const config = reachConfig();
 const nReaches = (config.blocks || DEFAULTS.blocks).reduce((sum, b) => sum + b.cycles * (config.targets || DEFAULTS.targets).length, 0);
 const inDegrees = !!config.distCm;
+const useSpot = inDegrees && q.get('blindspot') !== '0';
+config.distanceCheck = useSpot;
 let screenScale = null; // px per cm, and how it was found
+// The viewing distance: asked for in the link (distcm); measured with the blind-spot test (useSpot) or taken as asked.
+// faceRef: the distance and the face size (eye corner to eye corner in the camera picture, saccade.js's
+// interocularDistance) during the dots that followed a measurement; the distance of a frame is then faceRef.distCm
+// times faceRef.iod over its face size.
+const distance = {
+  askedCm: config.distCm ?? null, method: useSpot ? `blind-spot test (virtual chinrest, Li et al. 2020): ${SPOT_DEG} degrees from the square to where the dot disappeared, the ${SPOT_REPS} presses that agree best, dot speed ${SPOT_SPEED_CM_S} cm/s, accepted within ${SPOT_BAND * 100}% of the distance asked for` : inDegrees ? 'not measured: the distance asked for in the link' : null,
+  eye: useSpot ? spotEye(config.field) : null, checks: [], faceRefs: [],
+};
+let viewDist = config.distCm ?? null; let faceRef = null;
 
 let tracker = null; let initInfo = null; let pageThreadWhy = null; let reach = null; let feeding = false; let calGeom = null; let busy = false; let done = false;
 let lastFaceAt = -Infinity; let lastResizeAt = -Infinity; let lastFrameAt = -Infinity; let restarts = 0;
@@ -124,11 +140,12 @@ function intro() {
   if (!SAC || !SAC.SaccadeTracker) { fail('The eye tracker (saccade.js) could not be loaded. Check the internet connection.'); return; }
   if (linkErrors.length) { page(el('h1', 'This link is not complete'), ...linkErrors.map((t) => el('p', t)), el('p', 'Please tell the person who sent you the link.', 'muted')); return; }
   const reachMin = nReaches * 4.4 / 60; const recal = config.recalEveryMs ?? DEFAULTS.recalEveryMs;
-  const minutes = Math.max(3, Math.round(reachMin + 3 + (recal > 0 ? Math.floor(reachMin * 60000 / recal) * 0.7 : 0)));
+  const recals = recal > 0 ? Math.floor(reachMin * 60000 / recal) : 0;
+  const minutes = Math.max(3, Math.round(reachMin + 3 + recals * 0.7 + (useSpot ? 0.5 * (1 + recals) : 0)));
   page(el('h1', 'Reaching task'),
     el('p', `In this task you move the mouse to targets on the screen while you keep your eyes on the middle of the screen. It takes about ${minutes} minutes, with short rests.`),
     el('p', 'The camera follows your eyes. The video is not recorded and does not leave this computer. We keep only numbers: where you looked and where you moved the mouse.'),
-    inDegrees ? el('p', `You will sit ${config.distCm} cm (${inches(config.distCm)} inches) from the screen. Have a tape measure or ruler ready.${config.screenCm ? '' : ' You will also need a bank card, or any card of the same size, to measure the screen.'}`) : null,
+    inDegrees ? el('p', `You will sit ${config.distCm} cm (${inches(config.distCm)} inches) from the screen. ${useSpot ? 'A short test measures the distance.' : 'Have a tape measure or ruler ready.'}${config.screenCm ? '' : ' You will also need a bank card, or any card of the same size, to measure the screen.'}`) : null,
     el('p', 'You need a mouse or a trackpad, and Chrome or Edge on a laptop or desktop computer.', 'muted'),
     button('Start', start));
 }
@@ -193,26 +210,90 @@ function onFrame(f) {
   if (repeated(f)) return;
   lastFrameAt = performance.now();
   if (f.faceFound) lastFaceAt = performance.now();
-  if (calFrames) { calFrames.n++; if (f.faceFound && typeof f.weight === 'number') calFrames.w.push(f.weight); }
+  const iod = f.faceFound && f.quality && f.quality.interocularDistance > 0 ? f.quality.interocularDistance : null;
+  if (calFrames) { calFrames.n++; if (f.faceFound && typeof f.weight === 'number') calFrames.w.push(f.weight); if (iod) calFrames.iod.push(iod); }
   if (!feeding || !reach || !calGeom) return;
   const g = geom();
   const x = f.gaze ? f.gaze.x * calGeom.w + calGeom.left - g.left : null;
   const y = f.gaze ? f.gaze.y * calGeom.h + calGeom.top - g.top : null;
-  reach.sample({ t: f.time.capture, x, y, weight: f.weight, face: f.faceFound });
+  reach.sample({ t: f.time.capture, x, y, weight: f.weight, face: f.faceFound, dist: faceRef && iod ? faceRef.distCm * faceRef.iod / iod : null });
 }
 
 function checkCamera() {
   const v = tracker.video; v.muted = true; v.playsInline = true;
   const face = el('p', '');
-  const go = button('Continue', () => { clearInterval(timer); fullScreen(); if (tracker.hidePreview) tracker.hidePreview(); else holder.appendChild(v); calibrate('first').then(startTask); });
+  const go = button('Continue', async () => {
+    clearInterval(timer); fullScreen(); if (tracker.hidePreview) tracker.hidePreview(); else holder.appendChild(v);
+    if (useSpot) { busy = true; await fullScreen(); await settle(); viewDist = (await measureDistance('first')).distCm; }
+    await calibrate('first', inDegrees); startTask();
+  });
   go.disabled = true;
   page(el('p', 'Check the picture below. Your whole face should be in it, with light on your face (not behind you).'),
-    inDegrees ? el('p', `Sit so that your eyes are ${config.distCm} cm (${inches(config.distCm)} inches) from the screen. Measure it, then stay there.`) : el('p', 'Sit at a comfortable distance.'),
+    inDegrees ? el('p', useSpot ? `Sit so that your eyes are about ${config.distCm} cm (${inches(config.distCm)} inches) from the screen, and stay there. The next step measures it.` : `Sit so that your eyes are ${config.distCm} cm (${inches(config.distCm)} inches) from the screen. Measure it, then stay there.`) : el('p', 'Sit at a comfortable distance.'),
     el('p', 'From now on, try to keep your head still.'), v, face, go);
   const timer = setInterval(() => {
     const seen = performance.now() - lastFaceAt < 600;
     face.textContent = seen ? 'Your face is found.' : 'Your face is not found yet.'; face.className = seen ? '' : 'warn'; go.disabled = !seen;
   }, 200);
+}
+
+// ---- the viewing distance: the blind-spot test (blindspot.js)
+
+// px per cm: the bank card's, or the screen width in the link over the page's width in full screen (which follows
+// the page zoom; screen.width when full screen was refused).
+function pxPerCmNow() {
+  if (screenScale.from === 'bank card') return screenScale;
+  return document.fullscreenElement ? { pxPerCm: window.innerWidth / config.screenCm, from: 'screen width in the link, page width in full screen' } : { pxPerCm: screen.width / config.screenCm, from: 'screen width in the link, screen.width' };
+}
+const cmIn = (cm) => `${Math.round(cm)} cm (${inches(Math.round(cm))} inches)`;
+function spotText(title, lines) {
+  spotMsg.className = ''; spotMsg.replaceChildren(...(title ? [el('h1', title)] : []), ...lines.map((t) => el('p', t)));
+  spot.hidden = false;
+}
+function spotSteps(eye) {
+  const covered = eye === 'left' ? 'right' : 'left'; const side = eye === 'left' ? 'right' : 'left';
+  return [`Cover your ${covered} eye with your hand, or close it. Keep it covered until this part is done.`,
+    `With your ${eye} eye, look at the white square on the ${side} of the screen. Keep looking at the square, not at the dot.`,
+    'A red dot will move slowly away from the square. At some point it disappears. Press the space bar as soon as it disappears.'];
+}
+// Rounds of the test until a distance is measured that is within SPOT_BAND of the distance asked for (and at which
+// the targets fit): 3 rounds at the start, 2 later. Otherwise the distance asked for (at the start) or the last one
+// (later) is used, and the data say so. Resolves with { distCm, used: 'measured' | 'asked' | 'previous' }.
+async function measureDistance(kind) {
+  const eye = distance.eye; const want = config.distCm; const scale = pxPerCmNow();
+  const check = { kind, at: new Date().toISOString(), t: Math.round(performance.now()), pxPerCm: Math.round(scale.pxPerCm * 1000) / 1000, eye, rounds: [], distCm: null, used: null };
+  distance.checks.push(check);
+  const covered = eye === 'left' ? 'right' : 'left';
+  let why = null;
+  for (let round = 0; round < (kind === 'first' ? 3 : 2); round++) {
+    const head = !why ? (kind === 'first'
+      ? [`This short test measures how far your eyes are from the screen. Sit about ${cmIn(want)} from the screen, as you will for the task.`]
+      : [`First, the distance check again. Sit where you sat before, about ${cmIn(want)} from the screen.`])
+      : why.kind === 'near' ? [`You seem to be about ${cmIn(why.d)} from the screen. Please move back, to about ${cmIn(want)}. Then we measure again.`]
+        : why.kind === 'far' ? [`You seem to be about ${cmIn(why.d)} from the screen. Please move closer, to about ${cmIn(want)}. Then we measure again.`]
+          : why.kind === 'uneven' ? ['The presses were too different from each other to measure the distance. Please try once more.']
+            : ['The space bar was not pressed while the dot moved. Please try once more.', `If the dot never disappears, check that your ${covered} eye is covered and that you look only at the square.`];
+    spotText(round === 0 && kind === 'first' ? 'How far are you from the screen?' : null, [...head, ...spotSteps(eye), `This is done ${SPOT_REPS} times. Press the space bar to begin.`]);
+    await spaceBar();
+    const r = await spotRound({ root: spot, msg: spotMsg, sq: spotSq, dot: spotDot, pxPerCm: scale.pxPerCm, eye, line: 'Keep looking at the square. Press the space bar as soon as the red dot disappears.' });
+    const sm = r.summary; const d = sm.distCm;
+    const rec = { sweeps: r.sweeps, misses: r.misses, kept: sm.kept, rangePct: sm.rangePct, distCm: d === null ? null : Math.round(d * 10) / 10, layout: r.layout, result: null };
+    check.rounds.push(rec);
+    const fits = d !== null && geometry(screen.width, screen.height, { ...config, view: { pxPerCm: scale.pxPerCm, distCm: d } }).fits;
+    why = r.result === 'missed' ? { kind: 'missed' } : !sm.consistent ? { kind: 'uneven' } : !spotInBand(d, want) ? { kind: d < want ? 'near' : 'far', d } : !fits ? { kind: 'far', d } : null;
+    rec.result = why ? (why.kind === 'far' && spotInBand(d, want) ? 'nofit' : why.kind) : 'ok';
+    if (!why) {
+      check.distCm = rec.distCm; check.used = 'measured';
+      spotText(null, [`You are about ${cmIn(d)} from the screen. Stay at this distance for the rest of the task.`, 'You can uncover your eye now.', 'Press the space bar to go on.']);
+      await spaceBar(); spot.hidden = true;
+      return { distCm: d, used: 'measured' };
+    }
+  }
+  const d = kind === 'first' || !viewDist ? want : viewDist;
+  check.distCm = Math.round(d * 10) / 10; check.used = kind === 'first' ? 'asked' : 'previous';
+  spotText(null, [`We will go on without this measurement. Please sit ${kind === 'first' ? '' : 'where you sat before, '}about ${cmIn(want)} from the screen, and stay there.`, 'You can uncover your eye now.', 'Press the space bar to go on.']);
+  await spaceBar(); spot.hidden = true;
+  return { distCm: d, used: check.used };
 }
 
 // ---- calibration, as saccade.js does it
@@ -257,7 +338,9 @@ function spaceBar() {
   });
 }
 
-async function calibrate(kind) {
+// newRef: the distance was just measured (or, without the test, is the one asked for); the face size during these
+// dots is then the reference for the distance of later frames.
+async function calibrate(kind, newRef = false) {
   busy = true;
   screenEl.hidden = true; cal.hidden = false; target.className = '';
   let note = kind === 'screen' ? 'The screen or the page zoom changed, so the eye tracking has to be set up again. ' : kind === 'again' ? 'The eye tracking has to be set up again. ' : kind === 'scheduled' ? 'Once more, to keep the eye tracking accurate. ' : '';
@@ -269,7 +352,7 @@ async function calibrate(kind) {
     await fullScreen(); await settle();
     const g0 = geom();
     tracker.clearCalibration();
-    calFrames = { n: 0, w: [], t0: performance.now() };
+    calFrames = { n: 0, w: [], iod: [], t0: performance.now() };
     let points = []; let fit = null; let error = null; const seq = calSequence(); let glides = [];
     try {
       ({ points, glides } = await runDots(seq));
@@ -280,7 +363,14 @@ async function calibrate(kind) {
     const cf = calFrames; calFrames = null;
     const few = cf.n < 26; // two pictures a dot: fewer, and the camera has stopped
     calibrations.push({ kind, at: new Date().toISOString(), t: Math.round(performance.now()), viewport: [g1.w, g1.h], pageOnScreen: [g1.left, g1.top], fullScreen: !!document.fullscreenElement, devicePixelRatio: g1.dpr, windowChanged: changed, points: points.length, sequence: seq.map((p) => [p.x, p.y]), glideMs: glides, pictures: cf.n, fit, error });
-    if (!error && !few && fit && points.length >= 12 && !changed) { calGeom = g1; setFrameStats(cf); break; }
+    if (!error && !few && fit && points.length >= 12 && !changed) {
+      calGeom = g1; setFrameStats(cf);
+      if (newRef && viewDist && cf.iod.length >= 10) {
+        const iods = [...cf.iod].sort((a, b) => a - b); faceRef = { distCm: viewDist, iod: iods[iods.length >> 1] };
+        distance.faceRefs.push({ kind, t: Math.round(performance.now()), distCm: Math.round(viewDist * 10) / 10, faceSize: Math.round(faceRef.iod * 1e5) / 1e5, frames: iods.length });
+      }
+      break;
+    }
     note = changed ? 'The window changed while the dots were shown, so they have to be shown again. ' : error || few ? 'The camera stopped sending pictures. Make sure no other program is using it. ' : 'Your face was not found at enough of the dots. Make sure your whole face is in view of the camera. ';
   }
   cal.hidden = true; busy = false;
@@ -307,8 +397,8 @@ function startTask() {
   // In degrees: px per cm from the bank card, or from the screen width in the link and the page's width in full
   // screen (which follows the page zoom; screen.width when full screen was refused).
   if (inDegrees) {
-    if (screenScale.from !== 'bank card') screenScale = { pxPerCm: (document.fullscreenElement ? window.innerWidth : screen.width) / config.screenCm, from: document.fullscreenElement ? 'screen width in the link, page width in full screen' : 'screen width in the link, screen.width' };
-    config.view = { pxPerCm: screenScale.pxPerCm, distCm: config.distCm, from: screenScale.from };
+    screenScale = pxPerCmNow();
+    config.view = { pxPerCm: screenScale.pxPerCm, distCm: viewDist, from: screenScale.from, distanceFrom: useSpot ? distance.checks[0].used : 'asked' };
   }
   reach = createReach({
     root: reachEl, config, seed: q.has('seed') ? Number(q.get('seed')) : null, id: q.get('id') || q.get('PROLIFIC_PID') || null,
@@ -333,11 +423,18 @@ function startTask() {
 }
 
 // Calibrate again (the task asked for it, or the zoom or the screen changed), then back to the task.
+// Before a planned calibration the distance is measured again and the task drawn for it.
 async function again(kind) {
   if (busy || done) return;
-  feeding = false; endNow.hidden = true;
+  busy = true; feeding = false; endNow.hidden = true;
   reach.close(kind === 'screen'); // asked by the task (failure or a planned rest): nothing to pause
-  await calibrate(kind);
+  let measured = false;
+  if (kind === 'scheduled' && useSpot) {
+    await fullScreen(); await settle();
+    const m = await measureDistance('scheduled'); measured = m.used === 'measured';
+    if (m.distCm !== viewDist) { viewDist = m.distCm; config.view = { ...config.view, distCm: viewDist, distanceFrom: m.used }; reach.setView(config.view); }
+  }
+  await calibrate(kind, measured);
   reach.open(); feeding = true; reach.recalibrated();
 }
 
@@ -372,6 +469,7 @@ function finish() {
   // The last frame is still in the eye model: it is let finish before the model is released.
   try { tracker.stop(); } catch { /* already stopped */ }
   setTimeout(() => { try { tracker.dispose(); } catch { /* already stopped */ } }, 1500);
+  if (inDegrees) res.json.distance = distance;
   const s = res.json.summary; const pr = res.json.practice; const stopped = s.attempts - s.completed;
   const name = `reach-${res.json.id ? `${String(res.json.id).replace(/[^A-Za-z0-9_-]/g, '')}-` : ''}${new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')}`;
   const links = el('p');
@@ -384,10 +482,11 @@ function finish() {
     s.blocks.some((b) => b.byField) ? el('p', `Reaches made: ${['blind', 'seen', 'meridian'].map((f) => [f, s.blocks.reduce((n, b) => n + (b.byField && b.byField[f] ? b.byField[f].reaches : 0), 0)]).filter(([, n]) => n).map(([f, n]) => (f === 'meridian' ? `${n} on the vertical meridian` : `${n} into the ${f} field`)).join(', ')}.`) : null,
     pr.look && pr.stay ? el('p', `Eye check at the start: the eyes were found on ${pr.look.seen} of ${pr.look.rows.length} targets, and stayed on the middle for ${pr.stay.held} of ${pr.stay.targets}.`) : null,
     s.lookCheckPassed === false ? el('p', 'The check was not passed: on this computer a look at the target may go unnoticed.', 'muted') : null,
+    distance.checks.length ? el('p', `Distance from the screen (blind-spot test): ${distance.checks.map((c, i) => `${c.used === 'measured' ? `${Math.round(c.distCm)} cm` : 'not measured'} ${i === 0 ? 'at the start' : `at check ${i + 1}`}`).join(', ')}.`) : null,
     links);
 }
 
 // For tests and for looking in from the console: the task's state and the calibrations so far.
-window.reachTask = { state: () => (reach ? reach.state() : null), calibrations, tracker: () => tracker, geometry: () => ({ now: geom(), cal: calGeom }), frameStats: () => frameStats };
+window.reachTask = { state: () => (reach ? reach.state() : null), calibrations, spot: spotState, distance: () => distance, tracker: () => tracker, geometry: () => ({ now: geom(), cal: calGeom }), frameStats: () => frameStats };
 
 intro();

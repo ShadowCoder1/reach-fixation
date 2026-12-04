@@ -79,6 +79,8 @@ export const DEFAULTS = {
   abortsBeforeReminder: 4, maxAttempts: 8, maxRecalibrations: 4, giveUp: true,
   // blind field and degrees (see the top): field null | 'RH' | 'LH' | 'RUQ' | 'LUQ' | 'RLQ' | 'LLQ'; fields: target angle -> 'blind' | 'seen' | 'meridian'
   field: null, fields: null, meridian: false, sparingDeg: 0, view: null, eccDeg: null, sizeDeg: 2, windowDeg: 3, goBeep: false,
+  // distanceCheck: the page measures the viewing distance again before a planned calibration (said on the rest screen)
+  distanceCheck: false,
   breakEveryMs: 5 * 60000, recalEveryMs: 10 * 60000, // a rest break after this long; the dots again at a break after this long (0: never)
   colors: { background: '#000000', start: '#ffffff', target: '#0000ff', cursor: '#ffffff', text: '#ffffff', warn: '#ff0000', gaze: '#ffcc00', found: '#00c000' },
 };
@@ -154,6 +156,11 @@ const median = (a) => { const b = [...a].sort((x, y) => x - y); const n = b.leng
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const wrap180 = (d) => { let a = ((d + 180) % 360 + 360) % 360 - 180; if (a === -180) a = 180; return a; };
 const r1 = (v) => Math.round(v * 10) / 10;
+// The median of the numbers in a list (others left out), to 0.1; null when there are none.
+function medianOf(list) {
+  const v = list.filter(Number.isFinite).sort((a, b) => a - b);
+  return v.length ? r1(v.length % 2 ? v[v.length >> 1] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2) : null;
+}
 
 // The gaze points of the last seconds and which of them can be trusted.
 // x, y are px from the fixation mark (x to the right, y down), as the tracker
@@ -174,7 +181,7 @@ export class Fixation {
     }
     const ok = seen && !blinking && Number.isFinite(s.x) && Number.isFinite(s.y) && s.at - this.lastBlinkAt > o.blinkPadMs;
     if (ok) this.lastValidAt = s.at;
-    this.buf.push({ t: s.t, at: s.at, x: ok ? s.x : (Number.isFinite(s.x) ? s.x : null), y: ok ? s.y : (Number.isFinite(s.y) ? s.y : null), ok, face: seen, blink: typeof s.blink === 'number' ? s.blink : null, weight: typeof s.weight === 'number' ? s.weight : null });
+    this.buf.push({ t: s.t, at: s.at, x: ok ? s.x : (Number.isFinite(s.x) ? s.x : null), y: ok ? s.y : (Number.isFinite(s.y) ? s.y : null), ok, face: seen, blink: typeof s.blink === 'number' ? s.blink : null, weight: typeof s.weight === 'number' ? s.weight : null, d: Number.isFinite(s.dist) ? s.dist : null });
     if (s.t > this.newestT) this.newestT = s.t;
     while (this.buf.length && s.at - this.buf[0].at > 9000) this.buf.shift();
   }
@@ -309,7 +316,7 @@ export class ReachCore {
   // A gaze answer. x, y in px of the window (null when there is none), blink 0 to 1 (eyelid) or weight 0 to 1 (saccade.js), face found or not.
   gaze(s) {
     const g = this.g;
-    this.fix.push({ t: s.t, at: s.at, x: Number.isFinite(s.x) ? s.x - g.cx : null, y: Number.isFinite(s.y) ? s.y - g.cy : null, blink: s.blink, weight: s.weight, face: s.face });
+    this.fix.push({ t: s.t, at: s.at, x: Number.isFinite(s.x) ? s.x - g.cx : null, y: Number.isFinite(s.y) ? s.y - g.cy : null, blink: s.blink, weight: s.weight, face: s.face, dist: s.dist });
     if (this.tr && this.tr.tTarget !== undefined) this._watch(this.tr, s.at);
     if (this.closing) this._close(s.at);
   }
@@ -337,6 +344,13 @@ export class ReachCore {
     this.pausedFrom = this.phase === 'screen' || this.phase === 'measure' || this.phase === 'look' || this.phase === 'stay' ? this.screen : null;
     this.events.push({ t: Math.round(at - this.t0), type: 'pause' });
     this.phase = 'screen'; this.screen = { kind: 'paused', lines: ['Paused.'], prompt: 'Click to continue.' };
+  }
+  // A new viewing distance (measured again at a planned calibration, with the task closed): the layout is drawn for it.
+  setView(view, at = 0) {
+    this.cfg.view = view; const old = this.g;
+    this.g = geometry(old.W, old.H, this.cfg); this.win = this.cfg.fixWindow * this.g.unit;
+    this.hand = { x: this.g.cx, y: this.g.cy };
+    this.events.push({ t: Math.round(at - this.t0), type: 'view', distCm: r1(view.distCm), pxPerDeg: this.g.pxPerDeg ? r1(this.g.pxPerDeg) : null });
   }
   resume(at) {
     if (this.phase !== 'screen' || this.screen.kind !== 'paused') return;
@@ -379,7 +393,7 @@ export class ReachCore {
     } else if (kind === 'small') {
       lines = ['The window is too small to show all the targets.']; prompt = 'Press the space bar to go back to full screen.';
     } else if (kind === 'rest') {
-      lines = ['Time for a short rest. Rest your eyes and your hand.', this.restRecal ? 'Then the dots come once more, to keep the eye tracking accurate. Try to keep your head where it is.' : 'Try to keep your head where it is.'];
+      lines = ['Time for a short rest. Rest your eyes and your hand.', this.restRecal ? `Then ${this.cfg.distanceCheck ? 'the distance check and ' : ''}the dots come once more, to keep the eye tracking accurate. Try to keep your head where it is.` : 'Try to keep your head where it is.'];
       if (this.restRecal) prompt = 'Press the space bar when you are ready.';
     } else if (kind === 'drift') {
       lines = ['Keep your eyes on the middle circle while you move.'];
@@ -679,6 +693,7 @@ export class ReachCore {
       handAngle: tr.handAngle === undefined ? null : Math.round(tr.handAngle * 100) / 100, handRel: tr.handRel === undefined ? null : Math.round(tr.handRel * 100) / 100,
       cursorAngle: tr.cursorAngle === undefined || tr.cursorAngle === null ? null : Math.round(tr.cursorAngle * 100) / 100,
       tooSlow: !!tr.tooSlow, durationMs: started ? Math.round(tr.tEnd - tr.tTarget) : null,
+      viewDistCm: this.cfg.view ? r1(this.cfg.view.distCm) : null, headDistCm: medianOf(inTrial.map((b) => b.d)),
       fix: {
         windowPx: r1(this.win), base: tr.base ? { x: r1(tr.base.x), y: r1(tr.base.y), n: tr.base.n, spread: r1(tr.base.spread) } : null,
         zero: tr.off ? { x: r1(tr.off.x), y: r1(tr.off.y) } : null, maxDevPx: tr.maxDev === undefined ? null : r1(tr.maxDev), maxTowardPx: tr.maxToward === undefined ? null : r1(tr.maxToward), rule: this.cfg.fixRule,
@@ -754,6 +769,7 @@ export class ReachCore {
         'Angles in degrees, counter-clockwise from right (OnPoint). handRel is the hand angle minus the target angle where the hand crossed the target distance. clamp is the angle of the cursor path minus the target angle.',
         'outcome ok is a completed reach. fix_away, fix_lost, eyes_closed, no_move and no_reach stopped the trial, and it was given again later in the same cycle (attemptOfTrial counts).',
         'fix.base is where the gaze point rested during the hold (px from the middle of the screen, x right, y down). The trial was stopped when the median of the last gaze points (config.medianN of them) stayed further than fix.windowPx from it for config.sustainMs, in any direction (config.fixRule any; toward: only towards the target), up to config.postMs after the reach. fix.breakAtMs is when it left. maxDevPx is the largest distance in any direction, maxTowardPx the largest towards the target.',
+        'view_dist_cm / viewDistCm: the viewing distance the trial was drawn for (the blind-spot test of the page, or the distance asked for). head_dist_cm / headDistCm: the distance during the trial from the size of the face in the camera picture (median over the trial), scaled to the distance at the last calibration that followed a blind-spot test; null without one.',
         'gaze rows: ms from target onset, x, y in px from the middle of the screen, trusted (0 during blinks, within config.blinkPadMs of one, and when no face was found), eyelid closure (Fovea tracker; null with saccade.js), frame weight (saccade.js; a blink is a weight under config.minWeight). hand rows: ms from target onset, x, y in px from the middle.',
       ],
       seed: this.seed, config: { ...cfg, colors }, geometry: this.g, clampSign: this.cfg.clampSign,
@@ -764,12 +780,12 @@ export class ReachCore {
 
 // One row per attempt, with OnPoint's column names beside the fixation columns.
 export function toCsv(data, meta = {}) {
-  const cols = ['id', 'trialNum', 'attempt', 'block', 'cycle', 'target_angle', 'target_field', 'trial_type', 'rotation', 'hand_fb_angle', 'hand_angle_rel', 'cursor_angle', 'rt', 'mt', 'search_time', 'reach_feedback', 'outcome', 'attempt_of_trial',
+  const cols = ['id', 'trialNum', 'attempt', 'block', 'cycle', 'target_angle', 'target_field', 'trial_type', 'rotation', 'hand_fb_angle', 'hand_angle_rel', 'cursor_angle', 'rt', 'mt', 'search_time', 'reach_feedback', 'outcome', 'attempt_of_trial', 'view_dist_cm', 'head_dist_cm',
     'fix_window_px', 'fix_base_x', 'fix_base_y', 'fix_max_dev_px', 'fix_max_toward_px', 'fix_break_ms', 'gaze_points', 'gaze_trusted'];
   const rows = [cols.join(',')];
   for (const t of data.trials) {
     const type = t.feedback === 'veridical' ? 'online_fb' : t.feedback === 'clamp' ? 'clamped_fb' : 'no_fb';
-    const v = [meta.id ?? '', t.index + 1, t.attempt, t.blockName, t.cycle + 1, t.target, t.field ?? '', type, t.clamp, t.handAngle, t.handRel, t.cursorAngle, t.rt, t.mt, t.searchMs, t.outcome === 'ok' ? (t.tooSlow ? 'too_slow' : 'good_reach') : '', t.outcome, t.attemptOfTrial,
+    const v = [meta.id ?? '', t.index + 1, t.attempt, t.blockName, t.cycle + 1, t.target, t.field ?? '', type, t.clamp, t.handAngle, t.handRel, t.cursorAngle, t.rt, t.mt, t.searchMs, t.outcome === 'ok' ? (t.tooSlow ? 'too_slow' : 'good_reach') : '', t.outcome, t.attemptOfTrial, t.viewDistCm, t.headDistCm,
       t.fix.windowPx, t.fix.base ? t.fix.base.x : '', t.fix.base ? t.fix.base.y : '', t.fix.maxDevPx, t.fix.maxTowardPx, t.fix.breakAtMs, t.fix.points, t.fix.trusted];
     rows.push(v.map((x) => (x === null || x === undefined ? '' : String(x))).join(','));
   }
